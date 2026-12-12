@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Bell,
   CalendarRange,
   FileSpreadsheet,
   Gavel,
@@ -17,6 +18,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 const ICONS = {
+  bell: Bell,
   list: List,
   new: SquarePlus,
   import: FileSpreadsheet,
