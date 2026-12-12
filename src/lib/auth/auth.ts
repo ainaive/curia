@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { genericOAuth } from "better-auth/plugins";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { Role } from "@/domain/model";
@@ -9,6 +10,26 @@ import { allowAnyAtomgitUser, atomgitConfig, bootstrapAdminLogins, siteUrl } fro
 import { isActiveMembership, toCuriaProfile, type AtomgitUser } from "./atomgit-profile";
 
 export const ATOMGIT_PROVIDER = "atomgit";
+
+/** Grants admin to CURIA_ADMIN_LOGINS on sign-in. Never blocks the sign-in itself. */
+async function ensureBootstrapAdmin(userId: string) {
+  const logins = bootstrapAdminLogins();
+  if (logins.length === 0) return;
+  try {
+    await db
+      .update(schema.user)
+      .set({ roles: sql`array_append(${schema.user.roles}, 'admin')` })
+      .where(
+        and(
+          eq(schema.user.id, userId),
+          inArray(sql`lower(${schema.user.login})`, logins),
+          sql`not ('admin' = any(${schema.user.roles}))`,
+        ),
+      );
+  } catch (error) {
+    console.error("[auth] could not apply CURIA_ADMIN_LOGINS on sign-in", error);
+  }
+}
 
 const baseURL = siteUrl();
 
@@ -61,6 +82,15 @@ export const auth = betterAuth({
           const login = String((user as { login?: unknown }).login ?? "").toLowerCase();
           const roles: Role[] = bootstrapAdminLogins().includes(login) ? ["admin"] : [];
           return { data: { ...user, roles } };
+        },
+      },
+    },
+    session: {
+      create: {
+        // Also on every sign-in: a login added to CURIA_ADMIN_LOGINS after the
+        // person's first sign-in still becomes admin. Never removes the role.
+        after: async (session) => {
+          await ensureBootstrapAdmin(session.userId);
         },
       },
     },
