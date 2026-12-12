@@ -54,10 +54,13 @@ function isActive(pathname: string, href: string): boolean {
 export function SidebarNav({ sections }: { sections: NavSection[] }) {
   const pathname = usePathname();
   return (
-    <nav aria-label="主导航" className="flex flex-col gap-0.5">
+    <nav
+      aria-label="主导航"
+      className="flex flex-col gap-0.5 max-lg:order-3 max-lg:basis-full max-lg:flex-row max-lg:gap-1 max-lg:overflow-x-auto"
+    >
       {sections.map((section, i) => (
-        <div key={section.title} className="flex flex-col gap-0.5">
-          <div className={cn("px-3 pb-1.5 text-xs text-nav-muted", i > 0 && "pt-4")}>
+        <div key={section.title} className="flex flex-col gap-0.5 max-lg:flex-row max-lg:gap-1">
+          <div className={cn("px-3 pb-1.5 text-xs text-nav-muted max-lg:hidden", i > 0 && "pt-4")}>
             {section.title}
           </div>
           {section.items.map((item) => {
@@ -69,7 +72,7 @@ export function SidebarNav({ sections }: { sections: NavSection[] }) {
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex min-h-10 items-center gap-2.5 rounded-lg px-3 text-sm text-nav-text no-underline transition-colors hover:bg-nav-hover hover:text-white",
+                  "flex min-h-10 items-center gap-2.5 rounded-lg px-3 text-sm whitespace-nowrap text-nav-text no-underline transition-colors hover:bg-nav-hover hover:text-white max-lg:min-h-9 max-lg:px-2.5",
                   active && "bg-nav-active font-medium text-white",
                 )}
               >

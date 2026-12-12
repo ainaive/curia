@@ -11,7 +11,7 @@ export interface Crumb {
 /** The white top bar from the design: breadcrumb, global search and the submit button. */
 export function PageHeader({ crumbs, actions }: { crumbs: Crumb[]; actions?: ReactNode }) {
   return (
-    <header className="flex min-h-16 flex-wrap items-center gap-4 border-b bg-card px-8 py-3">
+    <header className="flex min-h-16 flex-wrap items-center gap-4 border-b bg-card px-8 py-3 max-sm:px-4">
       <nav aria-label="面包屑" className="text-sm text-muted-foreground">
         {crumbs.map((c, i) => (
           <Fragment key={`${c.label}-${i}`}>

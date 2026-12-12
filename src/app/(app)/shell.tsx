@@ -61,9 +61,9 @@ export async function SidebarContent() {
   return (
     <>
       <SidebarNav sections={sectionsFor(user, unread)} />
-      <div className="mt-auto flex items-center gap-2.5 rounded-[10px] bg-nav-panel p-3">
+      <div className="mt-auto flex items-center gap-2.5 rounded-[10px] bg-nav-panel p-3 max-lg:order-2 max-lg:mt-0 max-lg:ml-auto max-lg:bg-transparent max-lg:p-0">
         <UserAvatar name={user.name} size={34} />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 max-lg:hidden">
           <div className="truncate text-sm font-medium text-white">{user.name}</div>
           <div className="truncate text-xs text-nav-muted">{roleSummary(user)}</div>
         </div>
