@@ -1,0 +1,432 @@
+/**
+ * Read side for pages. Everything here is per-request (no "use cache"): the
+ * data changes on every decision and users expect to see it immediately.
+ */
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNotNull,
+  lt,
+  ne,
+  notInArray,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { db } from "@/db";
+import {
+  allocation,
+  attachment,
+  comment,
+  decision,
+  devTeam,
+  plusOne,
+  relatedRequirement,
+  release,
+  requestingTeam,
+  requirement,
+  requirementEvent,
+  teamMember,
+  user,
+  watcher,
+} from "@/db/schema";
+import {
+  CLOSED_STATUSES,
+  parseRequirementCode,
+  PRIORITIES,
+  requirementCode,
+  STATUSES,
+  type Priority,
+  type Status,
+} from "@/domain/model";
+import type { ServiceUser } from "./actor";
+
+export const LIST_TABS = ["all", "mine", "team", "confirm", "review", "overdue"] as const;
+export type ListTab = (typeof LIST_TABS)[number];
+export const LIST_SORTS = ["updated", "created", "expected", "plusone", "priority"] as const;
+export type ListSort = (typeof LIST_SORTS)[number];
+export const PAGE_SIZE = 20;
+
+export interface ListFilters {
+  tab: ListTab;
+  status: Status[];
+  teamId: string | null;
+  devTeamId: string | null;
+  priority: Priority | null;
+  q: string;
+  from: string | null;
+  to: string | null;
+  sort: ListSort;
+  page: number;
+}
+
+type Params = Record<string, string | string[] | undefined>;
+
+function first(v: string | string[] | undefined): string {
+  return (Array.isArray(v) ? v[0] : v)?.trim() ?? "";
+}
+function oneOf<T extends string>(v: string, allowed: readonly T[], fallback: T): T {
+  return (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+}
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Parses list filters from the URL; anything malformed falls back to defaults. */
+export function parseListFilters(params: Params): ListFilters {
+  const statusRaw = params.status;
+  const statuses = (Array.isArray(statusRaw) ? statusRaw : statusRaw ? statusRaw.split(",") : [])
+    .map((s) => s.trim())
+    .filter((s): s is Status => (STATUSES as readonly string[]).includes(s));
+  const priority = first(params.priority);
+  const from = first(params.from);
+  const to = first(params.to);
+  return {
+    tab: oneOf(first(params.tab), LIST_TABS, "all"),
+    status: statuses,
+    teamId: first(params.team) || null,
+    devTeamId: first(params.devTeam) || null,
+    priority: (PRIORITIES as readonly string[]).includes(priority) ? (priority as Priority) : null,
+    q: first(params.q).slice(0, 100),
+    from: DATE.test(from) ? from : null,
+    to: DATE.test(to) ? to : null,
+    sort: oneOf(first(params.sort), LIST_SORTS, "updated"),
+    page: Math.max(1, Math.min(10_000, Number.parseInt(first(params.page), 10) || 1)),
+  };
+}
+
+export function today(): string {
+  // Curia's users are in China; "today" for overdue checks follows Beijing time.
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
+}
+
+const effectivePriority = sql<Priority>`coalesce(${requirement.confirmedPriority}, ${requirement.suggestedPriority})`;
+
+function tabCondition(tab: ListTab, u: ServiceUser): SQL | undefined {
+  const teamIds = u.teams.map((t) => t.id);
+  const liaisonTeamIds = u.teams.filter((t) => t.isLiaison).map((t) => t.id);
+  switch (tab) {
+    case "all":
+      return undefined;
+    case "mine":
+      return eq(requirement.submitterId, u.id);
+    case "team":
+      return teamIds.length ? inArray(requirement.teamId, teamIds) : sql`false`;
+    case "confirm":
+      return liaisonTeamIds.length
+        ? and(eq(requirement.status, "submitted"), inArray(requirement.teamId, liaisonTeamIds))
+        : sql`false`;
+    case "review":
+      return eq(requirement.status, "pending_review");
+    case "overdue":
+      return and(
+        isNotNull(requirement.expectedDate),
+        lt(requirement.expectedDate, today()),
+        notInArray(requirement.status, [...CLOSED_STATUSES]),
+      );
+  }
+}
+
+/** Drafts are private to their author. */
+function visibility(u: ServiceUser): SQL {
+  return or(ne(requirement.status, "draft"), eq(requirement.submitterId, u.id))!;
+}
+
+function filterConditions(f: ListFilters): SQL[] {
+  const conds: SQL[] = [];
+  if (f.status.length) conds.push(inArray(requirement.status, f.status));
+  if (f.teamId) conds.push(eq(requirement.teamId, f.teamId));
+  if (f.priority) conds.push(sql`${effectivePriority} = ${f.priority}`);
+  if (f.from) conds.push(sql`${requirement.expectedDate} >= ${f.from}`);
+  if (f.to) conds.push(sql`${requirement.expectedDate} <= ${f.to}`);
+  if (f.devTeamId) {
+    conds.push(
+      sql`exists (select 1 from ${allocation} where ${allocation.requirementId} = ${requirement.id} and ${allocation.devTeamId} = ${f.devTeamId} and ${allocation.active})`,
+    );
+  }
+  if (f.q) {
+    const seq = parseRequirementCode(f.q) ?? (/^\d+$/.test(f.q) ? Number(f.q) : null);
+    const like = `%${f.q.replace(/[%_\\]/g, "\\$&")}%`;
+    conds.push(
+      or(
+        ilike(requirement.title, like),
+        ilike(requestingTeam.name, like),
+        ...(seq !== null ? [eq(requirement.seq, seq)] : []),
+      )!,
+    );
+  }
+  return conds;
+}
+
+function orderBy(sort: ListSort) {
+  switch (sort) {
+    case "created":
+      return [desc(requirement.createdAt)];
+    case "expected":
+      return [sql`${requirement.expectedDate} asc nulls last`, desc(requirement.updatedAt)];
+    case "plusone":
+      return [desc(requirement.plusOneCount), desc(requirement.updatedAt)];
+    case "priority":
+      return [asc(effectivePriority), desc(requirement.updatedAt)];
+    case "updated":
+      return [desc(requirement.updatedAt)];
+  }
+}
+
+export async function listRequirements(u: ServiceUser, f: ListFilters) {
+  const where = and(visibility(u), tabCondition(f.tab, u), ...filterConditions(f));
+  const submitter = alias(user, "submitter");
+
+  const [rows, [{ total }], counts] = await Promise.all([
+    db
+      .select({
+        id: requirement.id,
+        seq: requirement.seq,
+        title: requirement.title,
+        status: requirement.status,
+        priority: effectivePriority,
+        priorityConfirmed: sql<boolean>`${requirement.confirmedPriority} is not null`,
+        expectedDate: requirement.expectedDate,
+        plusOneCount: requirement.plusOneCount,
+        updatedAt: requirement.updatedAt,
+        teamName: requestingTeam.name,
+        submitterName: submitter.name,
+        releaseName: release.name,
+      })
+      .from(requirement)
+      .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
+      .innerJoin(submitter, eq(submitter.id, requirement.submitterId))
+      .leftJoin(release, eq(release.id, requirement.releaseId))
+      .where(where)
+      .orderBy(...orderBy(f.sort))
+      .limit(PAGE_SIZE)
+      .offset((f.page - 1) * PAGE_SIZE),
+    db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(requirement)
+      .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
+      .where(where),
+    tabCounts(u),
+  ]);
+  return {
+    rows: rows.map((r) => ({ ...r, code: requirementCode(r.seq) })),
+    total,
+    counts,
+  };
+}
+
+export type ListRow = Awaited<ReturnType<typeof listRequirements>>["rows"][number];
+
+export async function tabCounts(u: ServiceUser): Promise<Record<ListTab, number>> {
+  const count = (tab: ListTab) =>
+    sql<number>`count(*) filter (where ${tabCondition(tab, u) ?? sql`true`})::int`;
+  const [row] = await db
+    .select({
+      all: count("all"),
+      mine: count("mine"),
+      team: count("team"),
+      confirm: count("confirm"),
+      review: count("review"),
+      overdue: count("overdue"),
+    })
+    .from(requirement)
+    .where(visibility(u));
+  return row;
+}
+
+// ---------------------------------------------------------------------------
+// Detail
+
+export async function getRequirementByCode(code: string, viewer: ServiceUser) {
+  const seq = parseRequirementCode(code);
+  if (seq === null) return null;
+  const submitter = alias(user, "submitter");
+  const [row] = await db
+    .select({
+      r: requirement,
+      teamName: requestingTeam.name,
+      submitterName: submitter.name,
+      submitterLogin: submitter.login,
+      release: release,
+    })
+    .from(requirement)
+    .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
+    .innerJoin(submitter, eq(submitter.id, requirement.submitterId))
+    .leftJoin(release, eq(release.id, requirement.releaseId))
+    .where(eq(requirement.seq, seq));
+  if (!row) return null;
+  if (row.r.status === "draft" && row.r.submitterId !== viewer.id) return null;
+  const id = row.r.id;
+
+  const actor = alias(user, "actor");
+  const [
+    events,
+    decisions,
+    comments,
+    supporters,
+    watching,
+    attachments,
+    allocations,
+    liaisons,
+    related,
+    duplicateOf,
+  ] = await Promise.all([
+    db
+      .select({ e: requirementEvent, actorName: actor.name })
+      .from(requirementEvent)
+      .leftJoin(actor, eq(actor.id, requirementEvent.actorId))
+      .where(eq(requirementEvent.requirementId, id))
+      .orderBy(desc(requirementEvent.createdAt)),
+    db
+      .select({ d: decision, deciderName: user.name })
+      .from(decision)
+      .leftJoin(user, eq(user.id, decision.decidedById))
+      .where(eq(decision.requirementId, id))
+      .orderBy(desc(decision.createdAt)),
+    db
+      .select({ c: comment, authorName: user.name, authorId: user.id })
+      .from(comment)
+      .leftJoin(user, eq(user.id, comment.authorId))
+      .where(eq(comment.requirementId, id))
+      .orderBy(asc(comment.createdAt)),
+    db
+      .select({ userId: plusOne.userId, name: user.name, teamName: requestingTeam.name })
+      .from(plusOne)
+      .innerJoin(user, eq(user.id, plusOne.userId))
+      .leftJoin(teamMember, eq(teamMember.userId, plusOne.userId))
+      .leftJoin(requestingTeam, eq(requestingTeam.id, teamMember.teamId))
+      .where(eq(plusOne.requirementId, id)),
+    db
+      .select({ userId: watcher.userId })
+      .from(watcher)
+      .where(and(eq(watcher.requirementId, id), eq(watcher.userId, viewer.id))),
+    db.select().from(attachment).where(eq(attachment.requirementId, id)),
+    db
+      .select({ a: allocation, teamName: devTeam.name })
+      .from(allocation)
+      .innerJoin(devTeam, eq(devTeam.id, allocation.devTeamId))
+      .where(eq(allocation.requirementId, id))
+      .orderBy(desc(allocation.isPrimary), asc(devTeam.name)),
+    db
+      .select({ id: user.id, name: user.name })
+      .from(teamMember)
+      .innerJoin(user, eq(user.id, teamMember.userId))
+      .where(and(eq(teamMember.teamId, row.r.teamId), eq(teamMember.isLiaison, true))),
+    db
+      .select({
+        id: requirement.id,
+        seq: requirement.seq,
+        title: requirement.title,
+        status: requirement.status,
+      })
+      .from(relatedRequirement)
+      .innerJoin(requirement, eq(requirement.id, relatedRequirement.relatedId))
+      .where(eq(relatedRequirement.requirementId, id)),
+    row.r.duplicateOfId
+      ? db
+          .select({ seq: requirement.seq, title: requirement.title })
+          .from(requirement)
+          .where(eq(requirement.id, row.r.duplicateOfId))
+      : Promise.resolve([]),
+  ]);
+
+  const supporterTeams = new Set(supporters.map((s) => s.teamName).filter(Boolean));
+  const uniqueSupporters = [...new Map(supporters.map((s) => [s.userId, s])).values()];
+
+  return {
+    ...row.r,
+    code: requirementCode(row.r.seq),
+    teamName: row.teamName,
+    submitterName: row.submitterName,
+    submitterLogin: row.submitterLogin,
+    release: row.release,
+    events: events.map((x) => ({ ...x.e, actorName: x.actorName })),
+    decisions: decisions.map((x) => ({ ...x.d, deciderName: x.deciderName })),
+    comments: comments.map((x) => ({ ...x.c, authorName: x.authorName })),
+    supporters: uniqueSupporters,
+    supporterTeamCount: supporterTeams.size,
+    hasPlusOned: uniqueSupporters.some((s) => s.userId === viewer.id),
+    isWatching: watching.length > 0,
+    attachments,
+    allocations: allocations.map((x) => ({ ...x.a, teamName: x.teamName })),
+    liaisons,
+    related: related.map((r) => ({ ...r, code: requirementCode(r.seq) })),
+    duplicateOf: duplicateOf[0]
+      ? { code: requirementCode(duplicateOf[0].seq), title: duplicateOf[0].title }
+      : null,
+  };
+}
+
+export type RequirementDetail = NonNullable<Awaited<ReturnType<typeof getRequirementByCode>>>;
+
+// ---------------------------------------------------------------------------
+// Reference data
+
+export async function listRequestingTeams() {
+  return db
+    .select({ id: requestingTeam.id, name: requestingTeam.name })
+    .from(requestingTeam)
+    .where(eq(requestingTeam.archived, false))
+    .orderBy(requestingTeam.name);
+}
+
+export async function listDevTeams() {
+  return db.select().from(devTeam).where(eq(devTeam.archived, false)).orderBy(devTeam.name);
+}
+
+export async function listOpenReleases() {
+  return db
+    .select()
+    .from(release)
+    .where(ne(release.status, "released"))
+    .orderBy(release.releaseDate);
+}
+
+export async function listUsersBrief() {
+  return db
+    .select({ id: user.id, name: user.name, login: user.login })
+    .from(user)
+    .orderBy(user.name);
+}
+
+/** Candidates for duplicate detection: everything not withdrawn or itself a duplicate. */
+export async function similarityCandidates() {
+  const rows = await db
+    .select({
+      id: requirement.id,
+      seq: requirement.seq,
+      title: requirement.title,
+      description: sql<string>`left(${requirement.descriptionMd}, 200)`,
+      status: requirement.status,
+      plusOneCount: requirement.plusOneCount,
+    })
+    .from(requirement)
+    .where(notInArray(requirement.status, ["withdrawn", "duplicate", "draft"]));
+  return rows.map((r) => ({ ...r, code: requirementCode(r.seq) }));
+}
+
+/** Liaison names per team, for the "提交后将通知 …" hint. */
+export async function liaisonNamesByTeam(teamIds: string[]) {
+  if (teamIds.length === 0) return {};
+  const rows = await db
+    .select({ teamId: teamMember.teamId, name: user.name })
+    .from(teamMember)
+    .innerJoin(user, eq(user.id, teamMember.userId))
+    .where(and(inArray(teamMember.teamId, teamIds), eq(teamMember.isLiaison, true)));
+  const out: Record<string, string[]> = {};
+  for (const r of rows) (out[r.teamId] ??= []).push(r.name);
+  return out;
+}
+
+export async function findRequirementIdByCode(code: string): Promise<string | null> {
+  const seq = parseRequirementCode(code);
+  if (seq === null) return null;
+  const [row] = await db
+    .select({ id: requirement.id })
+    .from(requirement)
+    .where(eq(requirement.seq, seq));
+  return row?.id ?? null;
+}

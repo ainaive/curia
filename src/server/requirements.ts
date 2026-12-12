@@ -9,6 +9,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, type Executor } from "@/db";
 import {
   allocation,
+  attachment,
   comment,
   decision,
   plusOne,
@@ -532,5 +533,31 @@ export async function linkRelated(user: ServiceUser, id: string, relatedId: stri
     actorId: user.id,
     action: "link",
     data: { relatedId },
+  });
+}
+
+export interface AttachmentInput {
+  requirementId: string;
+  url: string;
+  pathname: string;
+  name: string;
+  size: number;
+  contentType: string | null;
+}
+
+export async function addAttachment(user: ServiceUser, input: AttachmentInput) {
+  const [row] = await db.select().from(requirement).where(eq(requirement.id, input.requirementId));
+  if (!row) throw new ServiceError("需求不存在");
+  if (!canEditContent(snapshot(row), actorFor(user))) {
+    throw new ServiceError("当前状态下你不能为此需求上传附件");
+  }
+  await db.insert(attachment).values({
+    requirementId: input.requirementId,
+    url: input.url,
+    pathname: input.pathname,
+    name: input.name.slice(0, 200),
+    size: Math.max(0, Math.round(input.size)),
+    contentType: input.contentType,
+    uploadedById: user.id,
   });
 }
