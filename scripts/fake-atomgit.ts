@@ -11,8 +11,8 @@
  *           GET  /api/v5/repos/:owner/:repo/issues[?labels&state&updated_after]
  *           GET  /api/v5/repos/:owner/:repo/issues/:number
  *           POST /api/v5/repos/:owner/:repo/issues/:number/comments
- *           GET|POST /api/v5/repos/:owner/:repo/milestones
- *           POST /api/v5/repos/:owner/:repo/hooks
+ *           GET|POST /api/v5/repos/:owner/:repo/milestones · PATCH …/milestones/:number
+ *           GET|POST /api/v5/repos/:owner/:repo/hooks
  *   Test    POST /__fake/issues/:owner/:repo/:number/state  {"state":"closed"}  → fires webhooks
  *           GET  /__fake/state · POST /__fake/reset
  *
@@ -364,6 +364,21 @@ export function startFakeAtomgit(port = Number(process.env.PORT ?? 4010)) {
           state.milestones.push(milestone);
           return json({ ...milestone, state: "active" }, 201);
         }
+      }
+      if (method === "PATCH" && (m = api.match(/^\/repos\/([^/]+)\/([^/]+)\/milestones\/(\d+)$/))) {
+        const milestone = findMilestone(`${m[1]}/${m[2]}`, Number(m[3]));
+        if (!milestone) return notFound();
+        const body = await readBody(req);
+        if (body.title) milestone.title = body.title;
+        if (body.due_on) milestone.due_on = body.due_on;
+        if (body.state === "closed" || body.state === "open") milestone.state = body.state;
+        return json({ ...milestone, state: milestone.state === "open" ? "active" : "closed" });
+      }
+      if (method === "GET" && (m = api.match(/^\/repos\/([^/]+)\/([^/]+)\/hooks$/))) {
+        const repo = `${m[1]}/${m[2]}`;
+        return json(
+          state.hooks.filter((h) => h.repo === repo).map((h) => ({ id: h.id, url: h.url })),
+        );
       }
       if (method === "POST" && (m = api.match(/^\/repos\/([^/]+)\/([^/]+)\/hooks$/))) {
         const body = await readBody(req);
