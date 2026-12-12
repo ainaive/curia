@@ -1,0 +1,84 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import type { ActionResult } from "@/components/curia/action-form";
+import { IMPORT_FIELDS, type ImportField, type ImportMappingInput } from "@/domain/import";
+import { requireUser } from "@/lib/auth/session";
+import { ServiceError } from "@/server/actor";
+import { commitImport, updateMapping, updateRow } from "@/server/import";
+
+function fail(error: unknown): ActionResult {
+  if (error instanceof ServiceError) return { ok: false, message: error.message };
+  console.error(error);
+  return { ok: false, message: "操作失败，请稍后重试" };
+}
+
+const isField = (v: string): v is ImportField => (IMPORT_FIELDS as readonly string[]).includes(v);
+
+/** Reads `col:<index>` selects and `val:<field>:<encoded raw>` value mappings. */
+export async function saveMappingAction(_: ActionResult, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const id = String(form.get("id"));
+  const mapping: ImportMappingInput = { columns: {}, values: {} };
+  const used = new Set<ImportField>();
+  for (const [name, raw] of form.entries()) {
+    const value = String(raw);
+    if (name.startsWith("col:") && isField(value)) {
+      if (used.has(value)) return { ok: false, message: "每个 Curia 字段只能对应一列" };
+      used.add(value);
+      mapping.columns[Number(name.slice(4))] = value;
+    }
+    if (name.startsWith("val:") && value) {
+      const [, field, encoded] = name.split(":");
+      if (isField(field)) {
+        (mapping.values[field] ??= {})[decodeURIComponent(encoded)] = value;
+      }
+    }
+  }
+  if (!used.has("title")) return { ok: false, message: "请为「标题」选择一列" };
+  try {
+    await updateMapping(user, id, mapping, form.get("saveTemplate") === "on");
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath(`/import/${id}`);
+  return { ok: true, message: "已应用字段映射" };
+}
+
+export async function updateRowAction(_: ActionResult, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const id = String(form.get("id"));
+  const rowNumber = Number(form.get("rowNumber"));
+  const overrides: Partial<Record<ImportField, string>> = {};
+  for (const [name, raw] of form.entries()) {
+    const field = name.startsWith("fix:") ? name.slice(4) : "";
+    if (isField(field) && String(raw).trim()) overrides[field] = String(raw).trim();
+  }
+  const r = String(form.get("resolution") ?? "");
+  const resolution =
+    r === "reset"
+      ? null
+      : r === "import" || r === "skip" || r === "plus_one" || r === "merge"
+        ? r
+        : undefined;
+  try {
+    await updateRow(user, id, rowNumber, { overrides, resolution });
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath(`/import/${id}`);
+  return { ok: true };
+}
+
+export async function commitImportAction(_: ActionResult, form: FormData): Promise<ActionResult> {
+  const user = await requireUser();
+  const id = String(form.get("id"));
+  try {
+    await commitImport(user, id);
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath("/", "layout");
+  redirect(`/import/${id}`);
+}
