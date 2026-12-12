@@ -51,6 +51,11 @@ export function bootstrapAdminLogins(): string[] {
 
 /** Public origin of this deployment, used in links sent to AtomGit and email. */
 export function siteUrl(): string {
+  // Preview deployments live on their own URL; the production origin would
+  // make better-auth reject their requests.
+  if (process.env.VERCEL_ENV === "preview" && process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL}`;
+  }
   if (process.env.BETTER_AUTH_URL) return url(process.env.BETTER_AUTH_URL, "");
   if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
     return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
