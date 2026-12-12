@@ -51,6 +51,7 @@ export type ListTab = (typeof LIST_TABS)[number];
 export const LIST_SORTS = ["updated", "created", "expected", "plusone", "priority"] as const;
 export type ListSort = (typeof LIST_SORTS)[number];
 export const PAGE_SIZE = 20;
+const EXPORT_LIMIT = 5000;
 
 export interface ListFilters {
   tab: ListTab;
@@ -176,7 +177,11 @@ function orderBy(sort: ListSort) {
   }
 }
 
-export async function listRequirements(u: ServiceUser, f: ListFilters) {
+export async function listRequirements(
+  u: ServiceUser,
+  f: ListFilters,
+  { all = false }: { all?: boolean } = {},
+) {
   const where = and(visibility(u), tabCondition(f.tab, u), ...filterConditions(f));
   const submitter = alias(user, "submitter");
 
@@ -202,8 +207,8 @@ export async function listRequirements(u: ServiceUser, f: ListFilters) {
       .leftJoin(release, eq(release.id, requirement.releaseId))
       .where(where)
       .orderBy(...orderBy(f.sort))
-      .limit(PAGE_SIZE)
-      .offset((f.page - 1) * PAGE_SIZE),
+      .limit(all ? EXPORT_LIMIT : PAGE_SIZE)
+      .offset(all ? 0 : (f.page - 1) * PAGE_SIZE),
     db
       .select({ total: sql<number>`count(*)::int` })
       .from(requirement)
@@ -219,6 +224,11 @@ export async function listRequirements(u: ServiceUser, f: ListFilters) {
 }
 
 export type ListRow = Awaited<ReturnType<typeof listRequirements>>["rows"][number];
+
+/** Every row matching the filters (Excel export), capped at 5000. */
+export async function listAllRequirements(u: ServiceUser, f: ListFilters) {
+  return (await listRequirements(u, f, { all: true })).rows;
+}
 
 export async function tabCounts(u: ServiceUser): Promise<Record<ListTab, number>> {
   const count = (tab: ListTab) =>

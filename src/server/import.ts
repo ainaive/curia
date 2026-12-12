@@ -1,0 +1,359 @@
+/**
+ * Excel import: parse a workbook, keep the wizard's state in an import_job
+ * row (so a refresh loses nothing), and commit valid rows as requirements.
+ *
+ * Imported rows land as 已提交 (待接口人确认) even when a liaison imports
+ * them, as the design specifies: a spreadsheet collected from many people
+ * still deserves the liaison's row-by-row look, which the list's bulk
+ * confirm makes cheap.
+ */
+import ExcelJS from "exceljs";
+import { and, desc, eq, notInArray } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  comment,
+  importJob,
+  mappingTemplate,
+  plusOne,
+  requestingTeam,
+  requirement,
+  requirementEvent,
+  user,
+  watcher,
+} from "@/db/schema";
+import {
+  autoMapColumns,
+  validateRows,
+  type ImportContext,
+  type ImportField,
+  type ImportMappingInput,
+  type RowInput,
+  type ValidatedRow,
+} from "@/domain/import";
+import { requirementCode } from "@/domain/model";
+import { suggestPriority } from "@/domain/priority";
+import { ServiceError, userIsAdmin, type ServiceUser } from "./actor";
+import { liaisonIds, notify } from "./notify";
+
+export const MAX_IMPORT_ROWS = 1000;
+export const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
+
+export interface ParsedSheet {
+  name: string;
+  header: string[];
+  rows: RowInput[];
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+function cellText(value: ExcelJS.CellValue): string {
+  if (value === null || value === undefined) return "";
+  if (value instanceof Date) {
+    // Excel dates have no zone; exceljs returns them as UTC midnight.
+    return value.toISOString().slice(0, 10);
+  }
+  if (typeof value === "object") {
+    const v = value as any;
+    if (Array.isArray(v.richText)) return v.richText.map((r: any) => r.text).join("");
+    if (v.result !== undefined) return cellText(v.result);
+    if (v.text !== undefined) return String(v.text);
+    if (v.error) return "";
+  }
+  return String(value).trim();
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+/** First sheet with a header row and at least one data row. */
+export async function parseWorkbook(
+  buffer: ArrayBuffer,
+): Promise<{ sheet: ParsedSheet; sheetNames: string[] }> {
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.load(buffer);
+  } catch {
+    throw new ServiceError("无法读取文件，请上传 .xlsx 格式的 Excel 文件");
+  }
+  const sheetNames = wb.worksheets.map((ws) => ws.name);
+  for (const ws of wb.worksheets) {
+    const lines: { rowNumber: number; cells: string[] }[] = [];
+    ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+      const cells: string[] = [];
+      for (let c = 1; c <= Math.min(ws.columnCount, 30); c++)
+        cells.push(cellText(row.getCell(c).value));
+      if (cells.some((x) => x !== "")) lines.push({ rowNumber, cells });
+    });
+    if (lines.length < 2) continue;
+    const [head, ...data] = lines;
+    if (data.length > MAX_IMPORT_ROWS) {
+      throw new ServiceError(`单次最多导入 ${MAX_IMPORT_ROWS} 行，当前 ${data.length} 行`);
+    }
+    return {
+      sheet: { name: ws.name, header: head.cells, rows: data },
+      sheetNames,
+    };
+  }
+  throw new ServiceError("文件中没有找到包含表头和数据的工作表");
+}
+
+function allowedTeamIds(u: ServiceUser, allTeamIds: string[]): Set<string> {
+  return new Set(userIsAdmin(u) ? allTeamIds : u.teams.filter((t) => t.isLiaison).map((t) => t.id));
+}
+
+async function loadJob(u: ServiceUser, id: string) {
+  const [job] = await db.select().from(importJob).where(eq(importJob.id, id));
+  if (!job) throw new ServiceError("导入任务不存在");
+  if (!userIsAdmin(u) && job.createdById !== u.id)
+    throw new ServiceError("只能查看自己创建的导入任务");
+  return job;
+}
+
+export async function createImportJob(
+  u: ServiceUser,
+  { teamId, fileName, sheet }: { teamId: string; fileName: string; sheet: ParsedSheet },
+) {
+  const teams = await db.select({ id: requestingTeam.id }).from(requestingTeam);
+  if (
+    !allowedTeamIds(
+      u,
+      teams.map((t) => t.id),
+    ).has(teamId)
+  ) {
+    throw new ServiceError("只有该团队的接口人或管理员可以导入");
+  }
+  const [template] = await db
+    .select()
+    .from(mappingTemplate)
+    .where(eq(mappingTemplate.teamId, teamId));
+  const mapping: ImportMappingInput = {
+    columns: autoMapColumns(sheet.header, template?.headers),
+    values: template?.values ?? {},
+  };
+  const [job] = await db
+    .insert(importJob)
+    .values({
+      teamId,
+      createdById: u.id,
+      fileName: fileName.slice(0, 200),
+      sheetName: sheet.name,
+      header: sheet.header,
+      mapping,
+      rows: sheet.rows,
+      status: "mapping",
+    })
+    .returning({ id: importJob.id });
+  return job.id;
+}
+
+async function context(u: ServiceUser, defaultTeamId: string): Promise<ImportContext> {
+  const [teams, users, existing] = await Promise.all([
+    db.select({ id: requestingTeam.id, name: requestingTeam.name }).from(requestingTeam),
+    db.select({ id: user.id, name: user.name, login: user.login }).from(user),
+    db
+      .select({
+        id: requirement.id,
+        seq: requirement.seq,
+        title: requirement.title,
+        description: requirement.descriptionMd,
+      })
+      .from(requirement)
+      .where(notInArray(requirement.status, ["withdrawn", "duplicate", "draft"])),
+  ]);
+  return {
+    defaultTeamId,
+    teams,
+    allowedTeamIds: allowedTeamIds(
+      u,
+      teams.map((t) => t.id),
+    ),
+    users,
+    existing: existing.map((e) => ({
+      id: e.id,
+      code: requirementCode(e.seq),
+      title: e.title,
+      description: e.description.slice(0, 200),
+    })),
+  };
+}
+
+export async function getImportReview(u: ServiceUser, id: string) {
+  const job = await loadJob(u, id);
+  const ctx = await context(u, job.teamId);
+  const validated = validateRows(job.rows, job.mapping, ctx);
+  const summary = {
+    total: validated.length,
+    ok: validated.filter((v) => v.outcome === "ok").length,
+    error: validated.filter((v) => v.outcome === "error").length,
+    duplicate: validated.filter((v) => v.outcome === "duplicate").length,
+    skip: validated.filter((v) => v.outcome === "skip").length,
+  };
+  return { job, ctx, validated, summary };
+}
+
+export async function updateMapping(
+  u: ServiceUser,
+  id: string,
+  mapping: ImportMappingInput,
+  saveTemplate: boolean,
+) {
+  const job = await loadJob(u, id);
+  if (job.status === "done") throw new ServiceError("该导入已完成");
+  await db.update(importJob).set({ mapping, status: "review" }).where(eq(importJob.id, id));
+  if (saveTemplate) {
+    const headers: Record<string, ImportField> = {};
+    for (const [i, field] of Object.entries(mapping.columns)) {
+      const h = job.header[Number(i)];
+      if (h) headers[h] = field;
+    }
+    await db
+      .insert(mappingTemplate)
+      .values({ teamId: job.teamId, headers, values: mapping.values, updatedById: u.id })
+      .onConflictDoUpdate({
+        target: mappingTemplate.teamId,
+        set: { headers, values: mapping.values, updatedById: u.id },
+      });
+  }
+}
+
+export async function updateRow(
+  u: ServiceUser,
+  id: string,
+  rowNumber: number,
+  patch: { overrides?: RowInput["overrides"]; resolution?: RowInput["resolution"] | null },
+) {
+  const job = await loadJob(u, id);
+  if (job.status === "done") throw new ServiceError("该导入已完成");
+  const rows = job.rows.map((r) =>
+    r.rowNumber === rowNumber
+      ? {
+          ...r,
+          overrides: { ...r.overrides, ...patch.overrides },
+          // null clears an earlier choice ("撤销"); undefined keeps it.
+          resolution: patch.resolution === null ? undefined : (patch.resolution ?? r.resolution),
+        }
+      : r,
+  );
+  await db.update(importJob).set({ rows }).where(eq(importJob.id, id));
+}
+
+/** Creates requirements for importable rows, +1s for rows resolved as duplicates. */
+export async function commitImport(u: ServiceUser, id: string) {
+  const { job, validated, summary } = await getImportReview(u, id);
+  if (job.status === "done") throw new ServiceError("该导入已完成");
+  if (summary.duplicate > 0) throw new ServiceError(`还有 ${summary.duplicate} 条疑似重复需先处理`);
+  if (summary.ok === 0) throw new ServiceError("没有可导入的行");
+
+  // Rows merged into another row add their description to it.
+  const mergedInto = new Map<number, ValidatedRow[]>();
+  for (const v of validated) {
+    if (v.resolution === "merge" && v.fileDuplicateOf) {
+      const list = mergedInto.get(v.fileDuplicateOf) ?? [];
+      list.push(v);
+      mergedInto.set(v.fileDuplicateOf, list);
+    }
+  }
+
+  const result = await db.transaction(async (tx) => {
+    let imported = 0;
+    let plusOnes = 0;
+    const teams = new Map<string, number>();
+    for (const v of validated) {
+      if (v.outcome === "ok") {
+        const merged = mergedInto.get(v.rowNumber) ?? [];
+        const description = [
+          v.values.description,
+          ...merged.map(
+            (m) =>
+              `（合并自导入文件第 ${m.rowNumber} 行）${m.values.title}\n${m.values.description}`,
+          ),
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        const { score, priority } = suggestPriority(v.values);
+        const submitterId = v.values.submitterId ?? u.id;
+        const [row] = await tx
+          .insert(requirement)
+          .values({
+            title: v.values.title,
+            descriptionMd: description,
+            type: v.values.type,
+            value: v.values.value,
+            impact: v.values.impact,
+            urgency: v.values.urgency,
+            suggestedScore: score,
+            suggestedPriority: priority,
+            status: "submitted",
+            submitterId,
+            onBehalfOf: v.values.submitterId ? null : v.values.submitterText,
+            teamId: v.values.teamId!,
+            expectedDate: v.values.expectedDate,
+            submittedAt: new Date(),
+          })
+          .returning({ id: requirement.id });
+        await tx.insert(requirementEvent).values({
+          requirementId: row.id,
+          actorId: u.id,
+          action: "import",
+          toStatus: "submitted",
+          data: { importJobId: job.id, fileName: job.fileName, rowNumber: v.rowNumber },
+        });
+        await tx
+          .insert(watcher)
+          .values(
+            [...new Set([submitterId, u.id])].map((userId) => ({ requirementId: row.id, userId })),
+          )
+          .onConflictDoNothing();
+        teams.set(v.values.teamId!, (teams.get(v.values.teamId!) ?? 0) + 1);
+        imported++;
+      } else if (v.resolution === "plus_one" && v.duplicate) {
+        const supporter = v.values.submitterId ?? u.id;
+        const note = `Excel 导入（${job.fileName} 第 ${v.rowNumber} 行）：${v.values.title}`;
+        const added = await tx
+          .insert(plusOne)
+          .values({ requirementId: v.duplicate.id, userId: supporter, note })
+          .onConflictDoNothing()
+          .returning();
+        await tx.insert(comment).values({
+          requirementId: v.duplicate.id,
+          authorId: u.id,
+          bodyMd: `${note}${v.values.description ? `\n\n${v.values.description}` : ""}`,
+        });
+        if (added.length) {
+          await tx
+            .update(requirement)
+            .set({
+              plusOneCount: await tx.$count(plusOne, eq(plusOne.requirementId, v.duplicate.id)),
+            })
+            .where(eq(requirement.id, v.duplicate.id));
+          plusOnes++;
+        }
+      }
+    }
+    for (const [teamId, n] of teams) {
+      await notify(
+        tx,
+        await liaisonIds(tx, teamId),
+        {
+          kind: "needs_confirmation",
+          title: `Excel 导入了 ${n} 条需求待你确认（${job.fileName}）`,
+        },
+        { exclude: u.id },
+      );
+    }
+    const skipped = validated.length - imported - plusOnes;
+    const outcome = { imported, skipped, plusOnes };
+    await tx
+      .update(importJob)
+      .set({ status: "done", result: outcome })
+      .where(and(eq(importJob.id, id), eq(importJob.status, job.status)));
+    return outcome;
+  });
+  return result;
+}
+
+export async function recentImports(u: ServiceUser) {
+  return db
+    .select()
+    .from(importJob)
+    .where(userIsAdmin(u) ? undefined : eq(importJob.createdById, u.id))
+    .orderBy(desc(importJob.createdAt))
+    .limit(10);
+}

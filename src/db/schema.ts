@@ -26,6 +26,7 @@ import type {
   Status,
   Urgency,
 } from "@/domain/model";
+import type { ImportField, ImportMappingInput, RowInput } from "@/domain/import";
 import { user } from "./auth-schema";
 
 export * from "./auth-schema";
@@ -318,34 +319,9 @@ export const allocation = pgTable(
 // ---------------------------------------------------------------------------
 // Excel import
 
-export type ImportField =
-  | "title"
-  | "description"
-  | "team"
-  | "expectedDate"
-  | "value"
-  | "impact"
-  | "urgency"
-  | "submitter"
-  | "type";
-
-export interface ImportMapping {
-  /** Excel column index → Curia field (absent = not imported). */
-  columns: Record<number, ImportField>;
-  /** Per-field raw cell text → normalised value, e.g. team "支付组" → team id. */
-  values: Partial<Record<ImportField, Record<string, string>>>;
-}
-
-export interface ImportRow {
-  /** 1-based spreadsheet row number. */
-  rowNumber: number;
-  cells: string[];
-  /** Per-row overrides typed in the review step. */
-  overrides?: Partial<Record<ImportField, string>>;
-  resolution?: "import" | "skip" | "plus_one" | "merge";
-  /** For plus_one: the existing requirement id to +1. For merge: the other row number. */
-  target?: string;
-}
+export type { ImportField } from "@/domain/import";
+export type ImportMapping = ImportMappingInput;
+export type ImportRow = RowInput;
 
 export const importJob = pgTable("import_job", {
   id: id(),

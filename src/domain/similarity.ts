@@ -60,14 +60,18 @@ export interface Comparable {
   description?: string | null;
 }
 
-/** Similarity in [0, 1]; the description only contributes when both sides have one. */
+/**
+ * Similarity in [0, 1]. The description can raise the score (when both sides
+ * have one) but never lower it below the title-only score.
+ */
 export function similarity(a: Comparable, b: Comparable): number {
   const titleScore = dice(tokens(a.title), tokens(b.title));
   const da = a.description?.slice(0, DESCRIPTION_CHARS).trim();
   const db = b.description?.slice(0, DESCRIPTION_CHARS).trim();
   if (!da || !db) return titleScore;
   const descScore = dice(tokens(da), tokens(db));
-  return TITLE_WEIGHT * titleScore + (1 - TITLE_WEIGHT) * descScore;
+  // A near-identical title is a duplicate however differently it is described.
+  return Math.max(titleScore, TITLE_WEIGHT * titleScore + (1 - TITLE_WEIGHT) * descScore);
 }
 
 export interface Match<T> {
@@ -93,7 +97,10 @@ export function findSimilar<T extends Comparable>(
     const cDesc = item.description?.slice(0, DESCRIPTION_CHARS).trim();
     const score =
       qDescTokens && cDesc
-        ? TITLE_WEIGHT * titleScore + (1 - TITLE_WEIGHT) * dice(qDescTokens, tokens(cDesc))
+        ? Math.max(
+            titleScore,
+            TITLE_WEIGHT * titleScore + (1 - TITLE_WEIGHT) * dice(qDescTokens, tokens(cDesc)),
+          )
         : titleScore;
     if (score >= threshold) matches.push({ item, score });
   }

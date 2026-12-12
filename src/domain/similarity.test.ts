@@ -55,6 +55,14 @@ describe("similarity", () => {
     expect(score).toBeLessThan(SUGGEST_THRESHOLD);
   });
 
+  test("a different description never hides a matching title", () => {
+    const score = similarity(
+      { title: "合并请求多人会签", description: "资金类变更需两人审批" },
+      { title: "MR 支持多人会签审批", description: "【背景】合规要求两人以上评审。" },
+    );
+    expect(score).toBeGreaterThanOrEqual(IMPORT_DUPLICATE_THRESHOLD);
+  });
+
   test("empty inputs score 0", () => {
     expect(dice(new Set(), new Set(["a"]))).toBe(0);
     expect(similarity({ title: "" }, { title: "MR 模板" })).toBe(0);
