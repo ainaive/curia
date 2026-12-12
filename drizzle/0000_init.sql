@@ -3,6 +3,7 @@ CREATE TABLE "allocation" (
 	"requirement_id" text NOT NULL,
 	"dev_team_id" text NOT NULL,
 	"is_primary" boolean DEFAULT false NOT NULL,
+	"active" boolean DEFAULT true NOT NULL,
 	"effort" double precision NOT NULL,
 	"issue_repo" text,
 	"issue_number" integer,

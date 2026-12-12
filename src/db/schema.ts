@@ -289,6 +289,12 @@ export const allocation = pgTable(
       .notNull()
       .references(() => devTeam.id),
     isPrimary: boolean("is_primary").default(false).notNull(),
+    /**
+     * False once the team is removed from the plan (unscheduled or dropped on
+     * reschedule). The row is kept so the sync can close its issue and the
+     * history still shows it.
+     */
+    active: boolean("active").default(true).notNull(),
     /** Person-weeks. */
     effort: doublePrecision("effort").notNull(),
     issueRepo: text("issue_repo"),

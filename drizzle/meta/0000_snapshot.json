@@ -1,5 +1,5 @@
 {
-  "id": "a0d58bbf-48e1-4b40-85a9-b92de2a89e56",
+  "id": "801fea18-a64b-4416-bf09-a7c1326461df",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -32,6 +32,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         },
         "effort": {
           "name": "effort",
