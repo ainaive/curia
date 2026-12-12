@@ -44,6 +44,14 @@ export const atomgitConfig = {
   },
 };
 
+/**
+ * Production refuses sign-in when ATOMGIT_ORG is unset unless this explicit
+ * opt-out is set (e.g. a deliberately public instance).
+ */
+export function allowAnyAtomgitUser(): boolean {
+  return process.env.CURIA_ALLOW_ANY_ATOMGIT_USER === "1";
+}
+
 /** AtomGit logins (lower-cased) that are granted the admin role on first sign-in. */
 export function bootstrapAdminLogins(): string[] {
   return list(process.env.CURIA_ADMIN_LOGINS);

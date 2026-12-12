@@ -5,7 +5,7 @@ import { genericOAuth } from "better-auth/plugins";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { Role } from "@/domain/model";
-import { atomgitConfig, bootstrapAdminLogins, siteUrl } from "@/lib/config";
+import { allowAnyAtomgitUser, atomgitConfig, bootstrapAdminLogins, siteUrl } from "@/lib/config";
 import { isActiveMembership, toCuriaProfile, type AtomgitUser } from "./atomgit-profile";
 
 export const ATOMGIT_PROVIDER = "atomgit";
@@ -93,6 +93,12 @@ export const auth = betterAuth({
 
             // Internal tool: only members of the configured AtomGit org get in.
             const org = atomgitConfig.org;
+            if (!org && process.env.NODE_ENV === "production" && !allowAnyAtomgitUser()) {
+              // Fail closed: a missing ATOMGIT_ORG must not open Curia to
+              // every AtomGit user on the internet.
+              console.error("[auth] ATOMGIT_ORG is not set; refusing sign-in");
+              return null;
+            }
             if (org) {
               const membership = await fetchJson<Record<string, unknown>>(
                 `${atomgitConfig.apiUrl}/user/memberships/orgs/${encodeURIComponent(org)}`,

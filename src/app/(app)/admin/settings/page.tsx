@@ -57,7 +57,7 @@ export default async function SettingsPage() {
               />
               <Row
                 label="登录组织"
-                value={atomgitConfig.org || "未限制（仅限开发环境）"}
+                value={atomgitConfig.org || "未配置（生产环境将拒绝所有登录）"}
                 ok={Boolean(atomgitConfig.org)}
               />
               <Row
