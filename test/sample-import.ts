@@ -47,9 +47,3 @@ export async function buildSampleWorkbook(): Promise<ArrayBuffer> {
   wb.addWorksheet("说明").addRow(["本表由支付中台汇总"]);
   return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }
-
-if (import.meta.main) {
-  const out = process.argv[2] ?? "sample-import.xlsx";
-  await Bun.write(out, await buildSampleWorkbook());
-  console.log(`Wrote ${out}`);
-}

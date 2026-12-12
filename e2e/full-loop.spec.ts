@@ -1,0 +1,163 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { expect, test } from "@playwright/test";
+import { buildSampleWorkbook } from "../test/sample-import";
+import { closeIssue, fakeState, resetFakeAtomgit, signIn } from "./helpers";
+
+test.describe.configure({ mode: "serial" });
+
+const TITLE = "MR 支持多人会签审批";
+let url = "";
+
+test.beforeAll(async () => {
+  await resetFakeAtomgit();
+});
+
+test("a non-member of the AtomGit org cannot sign in", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByRole("button", { name: "使用 AtomGit 账号登录" }).click();
+  await page.locator('a[data-login="outsider"]').click();
+  await expect(page.getByText(/你的账号不在组织内/)).toBeVisible();
+});
+
+test("submitter files a requirement", async ({ browser }) => {
+  const page = await signIn(browser, "wanglei");
+  await page.goto("/requirements/new");
+  await page.getByLabel("需求标题").fill(TITLE);
+  await page.getByLabel("期望交付日期").fill("2026-12-05");
+  await page.getByText("合规与安全").click();
+  await page.getByText("合并请求（MR）").click();
+  await page
+    .getByLabel("需求描述")
+    .fill("【背景】资金相关变更需两人以上审批。\n\n【期望】支持会签规则。");
+  await page.getByRole("radiogroup", { name: "业务价值" }).getByText("关键").click();
+  await page.getByText("多个团队").click();
+  await page.getByRole("radiogroup", { name: "紧急程度" }).getByText("高").click();
+  await page.getByLabel("紧急原因").fill("季度合规审计");
+  await expect(page.getByText("4.4")).toBeVisible(); // live suggested score
+  await page.getByRole("button", { name: "提交需求" }).click();
+  await expect(page).toHaveURL(/\/requirements\/CUR-\d{4}$/);
+  url = page.url();
+  await expect(page.getByText("待接口人确认").first()).toBeVisible();
+});
+
+test("liaison confirms, RAT accepts with a reason", async ({ browser }) => {
+  const liaison = await signIn(browser, "chenjing");
+  await liaison.goto("/requirements?tab=confirm");
+  await expect(liaison.getByRole("link", { name: TITLE })).toBeVisible();
+  await liaison.goto(url);
+  await liaison.getByRole("button", { name: "确认，进入待评审" }).click();
+  await expect(liaison.getByText("待评审").first()).toBeVisible();
+
+  const rat = await signIn(browser, "linxiaowen");
+  await rat.goto("/review");
+  await expect(rat.getByRole("link", { name: TITLE })).toBeVisible();
+  await rat.getByRole("button", { name: "记录决议" }).click();
+  const dialog = rat.getByRole("dialog");
+  await dialog.getByRole("button", { name: "确定" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("请填写决议理由");
+  await dialog.getByLabel(/决议理由/).fill("支付与安全合规均有会签诉求，同意接受。");
+  await dialog.getByRole("button", { name: "确定" }).click();
+  await expect(rat.getByText("待评审池为空。")).toBeVisible();
+});
+
+test("RAT schedules across two dev teams and AtomGit issues are created", async ({ browser }) => {
+  const rat = await signIn(browser, "linxiaowen");
+  await rat.goto(url);
+  await rat.getByRole("button", { name: "排期", exact: true }).click();
+  const d = rat.getByRole("dialog");
+  await d.getByLabel("发布版本").selectOption({ label: "v3.8 · 2027-01-22" });
+  await d.getByRole("checkbox", { name: "代码仓组" }).check();
+  await d.getByLabel("代码仓组 工作量（人周）").fill("1.5");
+  await d.getByRole("checkbox", { name: "安全组" }).check();
+  await d.getByLabel("安全组 工作量（人周）").fill("1");
+  await d.getByRole("button", { name: "确定" }).click();
+  await expect(rat.getByText("排期晚于期望")).toBeVisible();
+
+  await expect
+    .poll(
+      async () =>
+        (await fakeState()).issues.filter((i) => i.repo !== "atomgit-dev/platform").length,
+    )
+    .toBe(2);
+  await rat.reload();
+  await expect(rat.getByText("开发中")).toHaveCount(2);
+  await expect(rat.getByText("atomgit-dev/platform #1")).toBeVisible();
+});
+
+test("closing issues via webhooks and releasing the version delivers it", async ({ browser }) => {
+  const admin = await signIn(browser, "admin");
+  await admin.goto("/admin/settings");
+  await admin.getByRole("button", { name: "为开发团队仓库注册 Webhook" }).click();
+  await expect(admin.getByText(/新注册 \d+ 个 Webhook/)).toBeVisible();
+  expect((await fakeState()).hooks.length).toBeGreaterThan(0);
+
+  for (const issue of (await fakeState()).issues.filter((i) => i.repo !== "atomgit-dev/platform")) {
+    await closeIssue(issue.repo, issue.number);
+  }
+
+  await admin.goto(url);
+  await expect
+    .poll(async () => {
+      await admin.reload();
+      return admin.getByText("已完成").count();
+    })
+    .toBe(2);
+  await expect(admin.getByText("已排期").first()).toBeVisible(); // release not out yet
+
+  await admin.goto("/releases");
+  const v38 = admin.locator("section", { has: admin.getByRole("heading", { name: "v3.8" }) });
+  await v38.getByLabel("状态").selectOption("released");
+  await v38.getByRole("button", { name: "保存" }).click();
+  await expect(admin.getByText("已更新版本")).toBeVisible();
+
+  await admin.goto(url);
+  await expect
+    .poll(async () => {
+      await admin.reload();
+      return admin.getByText("已交付").count();
+    })
+    .toBeGreaterThan(0);
+  await expect(admin.getByText("交付", { exact: true })).toBeVisible(); // timeline entry
+});
+
+test("a liaison imports a spreadsheet, resolving errors and duplicates", async ({
+  browser,
+}, info) => {
+  const file = path.join(info.outputDir, "2027Q1_支付中台需求汇总.xlsx");
+  await fs.mkdir(info.outputDir, { recursive: true });
+  await fs.writeFile(file, Buffer.from(await buildSampleWorkbook()));
+
+  const page = await signIn(browser, "chenjing");
+  await page.goto("/import");
+  await page.locator('input[type="file"]').setInputFiles(file);
+  await page.getByRole("button", { name: "上传并识别字段" }).click();
+  await expect(page).toHaveURL(/\/import\/[0-9a-f-]+$/);
+  await expect(page.getByText("已识别 8 / 9 列")).toBeVisible();
+
+  await page.locator('select[name^="val:team:"]').selectOption({ label: "支付中台" });
+  await page.locator('select[name^="val:impact:"]').selectOption({ label: "多个团队" });
+  await page.getByRole("button", { name: "下一步：预览与校验" }).click();
+  // 下季度 and the empty title are errors; the 会签 row duplicates the requirement
+  // filed above and the README row repeats an earlier row.
+  await expect(page.getByRole("button", { name: "确认导入 6 条" })).toBeDisabled();
+
+  await page.getByLabel("修正期望交付日期").fill("2027-04-01");
+  await page.getByRole("button", { name: "保存" }).first().click();
+  await expect(page.getByRole("button", { name: "确认导入 7 条" })).toBeDisabled();
+  await page.getByRole("button", { name: "跳过此行" }).click();
+  // Resolved rows leave the default 需处理 view.
+  await expect(page.getByRole("button", { name: "跳过此行" })).toHaveCount(0);
+  await page.getByRole("button", { name: "合并两行" }).click();
+  await expect(page.getByRole("button", { name: "合并两行" })).toHaveCount(0);
+  await page.getByRole("button", { name: "改为 +1 并附说明" }).click();
+
+  const commit = page.getByRole("button", { name: "确认导入 7 条" });
+  await expect(commit).toBeEnabled();
+  await commit.click();
+  await expect(page.getByRole("heading", { name: "导入完成" })).toBeVisible();
+  await expect(page.getByText("已导入 7 条需求")).toBeVisible();
+
+  await page.getByRole("link", { name: "去确认导入的需求" }).click();
+  await expect(page.getByRole("link", { name: "交易流水导出支持 CSV 分片" })).toBeVisible();
+});
