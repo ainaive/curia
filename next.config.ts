@@ -9,9 +9,6 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   // exceljs pulls in Node-only deps; keep it out of the server bundle.
   serverExternalPackages: ["exceljs"],
-  async redirects() {
-    return [{ source: "/", destination: "/requirements", permanent: false }];
-  },
   turbopack: {
     rules: {
       "*.css": {

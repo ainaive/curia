@@ -11,15 +11,21 @@ import { canonicalRedirect } from "@/lib/canonical-host";
  */
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  const canonical = canonicalRedirect(request.headers.get("host"), `${pathname}${search}`, {
+  // The home page is the requirement list. Handled here rather than in
+  // next.config redirects, which run before the proxy and would add a hop.
+  const target = pathname === "/" ? "/requirements" : `${pathname}${search}`;
+
+  const canonical = canonicalRedirect(request.headers.get("host"), target, {
     VERCEL_ENV: process.env.VERCEL_ENV,
     BETTER_AUTH_URL: process.env.BETTER_AUTH_URL,
   });
   if (canonical) return NextResponse.redirect(canonical, 308);
+  if (pathname === "/") return NextResponse.redirect(new URL(target, request.url));
+
   if (pathname === "/login") return NextResponse.next();
   if (!getSessionCookie(request)) {
     const login = new URL("/login", request.url);
-    if (pathname !== "/") login.searchParams.set("next", `${pathname}${search}`);
+    login.searchParams.set("next", target);
     return NextResponse.redirect(login);
   }
   return NextResponse.next();
