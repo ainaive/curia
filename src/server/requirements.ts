@@ -156,6 +156,20 @@ export async function updateRequirement(user: ServiceUser, id: string, input: Re
     if (row.status === "scheduled") {
       await enqueueJob(tx, "atomgit.sync", { requirementId: id }, `atomgit.sync:${id}`);
     }
+    // Confirmation belongs to the current team, so a requirement moved while
+    // awaiting it would otherwise sit unseen by the team that now owns it.
+    if (row.status === "submitted" && input.teamId !== row.teamId) {
+      await notify(
+        tx,
+        await liaisonIds(tx, input.teamId),
+        {
+          requirementId: id,
+          kind: "needs_confirmation",
+          title: `需求已转到你的团队，待你确认：${requirementCode(row.seq)} ${input.title}`,
+        },
+        { exclude: user.id },
+      );
+    }
   });
 }
 

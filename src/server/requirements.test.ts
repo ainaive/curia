@@ -229,6 +229,17 @@ describe("editing", () => {
       updateRequirement(w.submitter, id, requirementInput(w.pay, { title: "改不了" })),
     ).rejects.toThrow("当前状态下你不能编辑此需求");
   });
+
+  test("moving a requirement awaiting confirmation asks the new team's liaisons", async () => {
+    const { id } = await createRequirement(w.outsider, requirementInput(w.fe), { submit: true });
+    await updateRequirement(w.rat, id, requirementInput(w.pay));
+    const notes = await db
+      .select()
+      .from(notification)
+      .where(and(eq(notification.requirementId, id), eq(notification.userId, w.liaison.id)));
+    expect(notes.map((n) => n.kind)).toEqual(["needs_confirmation"]);
+    expect(notes[0].title).toContain("转到你的团队");
+  });
 });
 
 describe("+1", () => {
