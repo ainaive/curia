@@ -37,6 +37,13 @@ test("a RAT member files for another team, straight into review", async ({ brows
 test("an admin generates and clears the demo data", async ({ browser }) => {
   const admin = await signIn(browser, "admin");
   await admin.goto("/admin/settings");
+  // A failed earlier attempt (CI retries once) can leave the data behind,
+  // which disables the generate button.
+  if (await admin.getByText(/当前已有演示数据/).isVisible()) {
+    await admin.getByLabel(/同时删除演示团队下的所有需求/).check();
+    await admin.getByRole("button", { name: "清除演示数据" }).click();
+    await expect(admin.getByText("当前没有演示数据。")).toBeVisible();
+  }
   await admin.getByRole("button", { name: "生成演示数据" }).click();
   await expect(admin.getByText("已生成 17 条演示需求")).toBeVisible({ timeout: 30_000 });
   await expect(admin.getByText(/当前已有演示数据/)).toBeVisible();
