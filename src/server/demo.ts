@@ -1,0 +1,263 @@
+/**
+ * Demo data for trying Curia out on a live deployment, created and removed
+ * by an admin from 系统设置. Everything it creates has a `demo-` id, so
+ * clearing it never touches real rows, and the requirements are played
+ * through the real services, so their history, decisions, +1s and
+ * notifications look exactly like real use.
+ *
+ * Demo people have no AtomGit account, so they can never sign in, and their
+ * `@users.noreply.curia` addresses are never emailed.
+ */
+import { and, count, inArray, like, notInArray, sql } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  importJob,
+  job,
+  release,
+  requestingTeam,
+  requirement,
+  teamMember,
+  user,
+} from "@/db/schema";
+import { actorFor, ServiceError, userIsAdmin, type ServiceUser } from "./actor";
+import {
+  DEMO_PEOPLE,
+  DEMO_RELEASES,
+  DEMO_TEAMS,
+  demoRequirements,
+  type DemoPerson,
+  type DemoPersonKey,
+  type DemoTeamKey,
+} from "./demo-data";
+import { today } from "./queries";
+import {
+  addComment,
+  createRequirement,
+  togglePlusOne,
+  transitionRequirement,
+} from "./requirements";
+
+const teamId = (key: DemoTeamKey) => `demo-team-${key}`;
+const userId = (key: DemoPersonKey) => `demo-user-${key}`;
+const releaseId = (key: string) => `demo-release-${key}`;
+
+export const DEMO_TEAM_IDS = (Object.keys(DEMO_TEAMS) as DemoTeamKey[]).map(teamId);
+
+function assertAdmin(u: ServiceUser) {
+  if (!userIsAdmin(u)) throw new ServiceError("仅管理员可执行此操作");
+}
+
+/** ISO date `offset` days from today (Beijing time, like the rest of Curia). */
+function day(offset: number): string {
+  const d = new Date(`${today()}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toISOString().slice(0, 10);
+}
+
+function serviceUser(key: DemoPersonKey): ServiceUser {
+  const p: DemoPerson = DEMO_PEOPLE[key];
+  return {
+    id: userId(key),
+    name: p.name,
+    roles: p.roles ?? [],
+    teams: p.team ? [{ id: teamId(p.team), isLiaison: Boolean(p.liaison) }] : [],
+  };
+}
+
+export async function demoDataStatus() {
+  const [teams] = await db
+    .select({ n: count() })
+    .from(requestingTeam)
+    .where(inArray(requestingTeam.id, DEMO_TEAM_IDS));
+  const [reqs] = await db
+    .select({ n: count() })
+    .from(requirement)
+    .where(inArray(requirement.teamId, DEMO_TEAM_IDS));
+  return { present: teams.n > 0, teams: teams.n, requirements: reqs.n };
+}
+
+export async function seedDemoData(admin: ServiceUser): Promise<{ requirements: number }> {
+  assertAdmin(admin);
+  if ((await demoDataStatus()).present) throw new ServiceError("演示数据已存在，请先清除");
+
+  const people = Object.keys(DEMO_PEOPLE) as DemoPersonKey[];
+  await db.transaction(async (tx) => {
+    await tx.insert(requestingTeam).values(
+      (Object.entries(DEMO_TEAMS) as [DemoTeamKey, string][]).map(([key, name]) => ({
+        id: teamId(key),
+        name,
+      })),
+    );
+    await tx.insert(user).values(
+      people.map((key) => ({
+        id: userId(key),
+        name: DEMO_PEOPLE[key].name,
+        email: `demo-${key}@users.noreply.curia`,
+        login: `demo-${key}`,
+        roles: (DEMO_PEOPLE[key] as DemoPerson).roles ?? [],
+      })),
+    );
+    await tx.insert(teamMember).values(
+      people.flatMap((key) => {
+        const p: DemoPerson = DEMO_PEOPLE[key];
+        return p.team
+          ? [{ teamId: teamId(p.team), userId: userId(key), isLiaison: Boolean(p.liaison) }]
+          : [];
+      }),
+    );
+    await tx
+      .insert(release)
+      .values(
+        DEMO_RELEASES.map((r) => ({
+          id: releaseId(r.key),
+          name: r.name,
+          releaseDate: day(r.inDays),
+        })),
+      )
+      .onConflictDoNothing();
+  });
+
+  const ids = new Map<string, string>();
+  const scripts = demoRequirements(day);
+  for (const script of scripts) {
+    const submitter = serviceUser(script.by);
+    const { id } = await createRequirement(
+      submitter,
+      {
+        ...script.input,
+        teamId: teamId(script.team),
+        watcherIds: (script.watchers ?? []).map(userId),
+      },
+      { submit: true, onBehalfOf: script.onBehalfOf ?? null },
+    );
+    ids.set(script.key, id);
+
+    for (const step of script.steps) {
+      switch (step.kind) {
+        case "action":
+          await transitionRequirement(actorFor(serviceUser(step.by)), id, step.action);
+          break;
+        case "duplicate":
+          await transitionRequirement(actorFor(serviceUser(step.by)), id, {
+            type: "decide",
+            outcome: "duplicate",
+            reason: step.reason,
+            duplicateOfId: ids.get(step.of)!,
+          });
+          break;
+        case "comment":
+          await addComment(serviceUser(step.by), id, step.body);
+          break;
+        case "plusOne":
+          for (const by of step.by) await togglePlusOne(serviceUser(by), id);
+          break;
+      }
+    }
+  }
+
+  // Played in a few seconds, each history is stretched over its `daysAgo`
+  // so lists, timelines and overdue flags look like weeks of real use.
+  for (const script of scripts) {
+    await backdate(ids.get(script.key)!, script.daysAgo);
+  }
+  return { requirements: scripts.length };
+}
+
+/**
+ * Maps every timestamp of one requirement linearly from "the few seconds it
+ * took to seed" onto "`daysAgo` days ago until recently", keeping their order.
+ */
+async function backdate(id: string, daysAgo: number) {
+  const span = `${Math.max(daysAgo, 1) * 0.9} days`;
+  await db.execute(sql`
+    with bounds as (
+      select r.created_at as t0,
+        greatest(
+          r.created_at + interval '1 millisecond',
+          (select max(created_at) from requirement_event where requirement_id = r.id),
+          (select max(created_at) from comment where requirement_id = r.id),
+          (select max(created_at) from plus_one where requirement_id = r.id)
+        ) as t1,
+        now() - ${`${daysAgo} days`}::interval as base
+      from requirement r where r.id = ${id}
+    ),
+    k as (
+      select t0, base,
+        (extract(epoch from ${span}::interval) / extract(epoch from (t1 - t0)))::float8 as scale
+      from bounds
+    ),
+    e as (
+      update requirement_event set created_at = k.base + (created_at - k.t0) * k.scale
+      from k where requirement_id = ${id}
+    ),
+    d as (
+      update decision set created_at = k.base + (created_at - k.t0) * k.scale
+      from k where requirement_id = ${id}
+    ),
+    c as (
+      update comment set created_at = k.base + (created_at - k.t0) * k.scale,
+        updated_at = k.base + (created_at - k.t0) * k.scale
+      from k where requirement_id = ${id}
+    ),
+    p as (
+      update plus_one set created_at = k.base + (created_at - k.t0) * k.scale
+      from k where requirement_id = ${id}
+    ),
+    n as (
+      update notification set created_at = k.base + (created_at - k.t0) * k.scale
+      from k where requirement_id = ${id}
+    )
+    update requirement set
+      created_at = k.base,
+      submitted_at = k.base + (submitted_at - k.t0) * k.scale,
+      updated_at = k.base + ${span}::interval
+    from k where requirement.id = ${id}`);
+}
+
+/**
+ * Removes the demo data set, including anything real users filed under the
+ * demo teams while trying it out. Issues already created on AtomGit stay.
+ */
+export async function clearDemoData(admin: ServiceUser): Promise<{ requirements: number }> {
+  assertAdmin(admin);
+  return db.transaction(async (tx) => {
+    const reqs = await tx
+      .select({ id: requirement.id })
+      .from(requirement)
+      .where(inArray(requirement.teamId, DEMO_TEAM_IDS));
+    const reqIds = reqs.map((r) => r.id);
+    if (reqIds.length > 0) {
+      await tx
+        .delete(job)
+        .where(
+          and(
+            inArray(job.status, ["pending", "failed"]),
+            inArray(sql<string>`${job.payload}->>'requirementId'`, reqIds),
+          ),
+        );
+      // Cascades to history, decisions, comments, +1s, watchers, attachments,
+      // allocations, related links and notifications.
+      await tx.delete(requirement).where(inArray(requirement.id, reqIds));
+    }
+    await tx.delete(importJob).where(inArray(importJob.teamId, DEMO_TEAM_IDS));
+    await tx.delete(requestingTeam).where(inArray(requestingTeam.id, DEMO_TEAM_IDS));
+
+    // A demo release that a real requirement was scheduled into stays.
+    const inUse = tx
+      .select({ id: requirement.releaseId })
+      .from(requirement)
+      .where(like(requirement.releaseId, "demo-release-%"));
+    await tx
+      .delete(release)
+      .where(and(like(release.id, "demo-release-%"), notInArray(release.id, inUse)));
+
+    await tx.delete(user).where(like(user.id, "demo-user-%"));
+
+    // Real data then starts at CUR-0001, as if the demo had never happened.
+    const [left] = await tx.select({ n: count() }).from(requirement);
+    if (left.n === 0) {
+      await tx.execute(sql`alter table requirement alter column seq restart with 1`);
+    }
+    return { requirements: reqIds.length };
+  });
+}

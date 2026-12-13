@@ -100,6 +100,11 @@ Seeded fake users (pick one on the fake sign-in page): 王磊 `wanglei` (submitt
    first time; then grant RAT roles and set up teams and liaisons in the 管理 pages.
 7. Run `bun run atomgit:spike` with the bot token and a test repo, and record the results in
    `docs/atomgit-api-notes.md`. A few API behaviours are undocumented.
+8. **Demo data (optional)**: 管理 → 系统设置 → _生成演示数据_ fills an empty deployment with
+   4 「（演示）」 teams, 10 demo people (they cannot sign in and are never emailed), 2 releases
+   and 17 requirements covering every status up to 已接受. It never writes to AtomGit. Every
+   signed-in user can see it, and _清除演示数据_ removes all of it, along with anything filed
+   under the demo teams.
 
 ### Moving to mainland China later
 
