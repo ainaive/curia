@@ -207,9 +207,16 @@ async function backdate(id: string, daysAgo: number) {
       update notification set created_at = k.base + (created_at - k.t0) * k.scale
       from k where requirement_id = ${id}
     )
+    -- submitted_at comes from the app clock, not the database's, and at this
+    -- scale a sub-millisecond skew moves it by days, so it follows the
+    -- (database-stamped) submit event instead.
     update requirement set
       created_at = k.base,
-      submitted_at = k.base + (submitted_at - k.t0) * k.scale,
+      submitted_at = (
+        select k.base + (min(ev.created_at) - k.t0) * k.scale
+        from requirement_event ev
+        where ev.requirement_id = ${id} and ev.action = 'submit'
+      ),
       updated_at = k.base + ${span}::interval
     from k where requirement.id = ${id}`);
 }

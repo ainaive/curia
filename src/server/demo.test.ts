@@ -105,6 +105,21 @@ describe("seedDemoData", () => {
     expect(events.at(-1)!.at.getTime()).toBeLessThan(Date.now());
   });
 
+  test("keeps every submission time inside its history", async () => {
+    await seedDemoData(w.admin);
+    const rows = await db
+      .select()
+      .from(requirement)
+      .where(inArray(requirement.teamId, DEMO_TEAM_IDS));
+    for (const r of rows) {
+      // Stepless scripts squeeze into ~1ms before stretching, so an app-clock
+      // submittedAt a few ms off would land weeks in the future.
+      expect(r.submittedAt!.getTime()).toBeGreaterThanOrEqual(r.createdAt.getTime());
+      expect(r.submittedAt!.getTime()).toBeLessThanOrEqual(r.updatedAt.getTime());
+      expect(r.updatedAt.getTime()).toBeLessThan(Date.now());
+    }
+  });
+
   test("is admin-only and refuses to run twice", async () => {
     await expect(seedDemoData(w.rat)).rejects.toThrow("仅管理员可执行此操作");
     await seedDemoData(w.admin);
