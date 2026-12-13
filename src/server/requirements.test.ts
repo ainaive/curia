@@ -9,6 +9,7 @@ import {
   plusOne,
   requirement,
   requirementEvent,
+  user,
 } from "@/db/schema";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import { actorFor } from "./actor";
@@ -237,5 +238,15 @@ describe("+1", () => {
     expect((await load(id)).plusOneCount).toBe(1);
     expect(await togglePlusOne(w.outsider, id)).toBe(false);
     expect((await load(id)).plusOneCount).toBe(0);
+  });
+
+  test("simultaneous +1s are all counted", async () => {
+    const { id } = await createRequirement(w.submitter, requirementInput(w.pay), { submit: true });
+    const fans = Array.from({ length: 8 }, (_, i) => `fan${i}`);
+    await db
+      .insert(user)
+      .values(fans.map((f) => ({ id: f, name: f, email: `${f}@example.com`, login: f })));
+    await Promise.all(fans.map((f) => togglePlusOne({ id: f, name: f, roles: [], teams: [] }, id)));
+    expect((await load(id)).plusOneCount).toBe(8);
   });
 });

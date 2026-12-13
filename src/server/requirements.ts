@@ -331,7 +331,19 @@ async function transferPlusOnes(tx: Executor, dup: RequirementRow, targetId: str
     .onConflictDoNothing();
 }
 
+/** Call inside the transaction that changed the +1 rows. */
 export async function recountPlusOnes(tx: Executor, requirementId: string) {
+  // Lock first, in its own statement. A lone UPDATE that waits on this row
+  // keeps the snapshot it started with, so it misses +1s committed by whoever
+  // held the lock and stores a count that is short. Once the lock is held,
+  // the next statement reads everything committed before it. NO KEY UPDATE is
+  // what the UPDATE takes anyway; FOR UPDATE would deadlock against the key
+  // share each concurrent plus_one insert holds on this row.
+  await tx
+    .select({ id: requirement.id })
+    .from(requirement)
+    .where(eq(requirement.id, requirementId))
+    .for("no key update");
   await tx
     .update(requirement)
     .set({
