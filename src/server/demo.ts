@@ -8,17 +8,20 @@
  * Demo people have no AtomGit account, so they can never sign in, and their
  * `@users.noreply.curia` addresses are never emailed.
  */
-import { and, count, inArray, like, notInArray, sql } from "drizzle-orm";
+import { and, count, inArray, like, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  attachment,
   importJob,
   job,
+  plusOne,
   release,
   requestingTeam,
   requirement,
   teamMember,
   user,
 } from "@/db/schema";
+import { deleteBlobs } from "@/storage/blob";
 import { actorFor, ServiceError, userIsAdmin, type ServiceUser } from "./actor";
 import {
   DEMO_PEOPLE,
@@ -33,6 +36,7 @@ import { today } from "./queries";
 import {
   addComment,
   createRequirement,
+  recountPlusOnes,
   togglePlusOne,
   transitionRequirement,
 } from "./requirements";
@@ -227,13 +231,27 @@ async function backdate(id: string, daysAgo: number) {
  */
 export async function clearDemoData(admin: ServiceUser): Promise<{ requirements: number }> {
   assertAdmin(admin);
-  return db.transaction(async (tx) => {
+  const { removed, files } = await db.transaction(async (tx) => {
+    // A demo requirement an admin moved to a real team is still demo data, and
+    // its demo submitter could not be deleted while it remained.
     const reqs = await tx
       .select({ id: requirement.id })
       .from(requirement)
-      .where(inArray(requirement.teamId, DEMO_TEAM_IDS));
+      .where(
+        or(
+          inArray(requirement.teamId, DEMO_TEAM_IDS),
+          like(requirement.submitterId, "demo-user-%"),
+        ),
+      );
     const reqIds = reqs.map((r) => r.id);
+    let files: string[] = [];
     if (reqIds.length > 0) {
+      files = (
+        await tx
+          .select({ url: attachment.url })
+          .from(attachment)
+          .where(inArray(attachment.requirementId, reqIds))
+      ).map((a) => a.url);
       await tx
         .delete(job)
         .where(
@@ -258,13 +276,23 @@ export async function clearDemoData(admin: ServiceUser): Promise<{ requirements:
       .delete(release)
       .where(and(like(release.id, "demo-release-%"), notInArray(release.id, inUse)));
 
+    // A demo requirement merged into a real one as a duplicate handed it the
+    // demo people's +1s, which go with them, so those counts are redone.
+    const merged = await tx
+      .selectDistinct({ id: plusOne.requirementId })
+      .from(plusOne)
+      .where(like(plusOne.userId, "demo-user-%"));
     await tx.delete(user).where(like(user.id, "demo-user-%"));
+    for (const m of merged) await recountPlusOnes(tx, m.id);
 
     // Real data then starts at CUR-0001, as if the demo had never happened.
     const [left] = await tx.select({ n: count() }).from(requirement);
     if (left.n === 0) {
       await tx.execute(sql`alter table requirement alter column seq restart with 1`);
     }
-    return { requirements: reqIds.length };
+    return { removed: reqIds.length, files };
   });
+  // Only once the rows are gone for good: a rollback must not lose files.
+  await deleteBlobs(files);
+  return { requirements: removed };
 }

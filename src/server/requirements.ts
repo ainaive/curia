@@ -331,7 +331,7 @@ async function transferPlusOnes(tx: Executor, dup: RequirementRow, targetId: str
     .onConflictDoNothing();
 }
 
-async function recountPlusOnes(tx: Executor, requirementId: string) {
+export async function recountPlusOnes(tx: Executor, requirementId: string) {
   await tx
     .update(requirement)
     .set({

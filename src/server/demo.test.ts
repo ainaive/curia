@@ -13,7 +13,8 @@ import {
 } from "@/db/schema";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import { clearDemoData, DEMO_TEAM_IDS, demoDataStatus, seedDemoData } from "./demo";
-import { createRequirement } from "./requirements";
+import { actorFor } from "./actor";
+import { createRequirement, transitionRequirement } from "./requirements";
 
 let w: World;
 
@@ -148,6 +149,39 @@ describe("clearDemoData", () => {
     // Real data exists, so numbering carries on.
     const next = await createRequirement(w.submitter, requirementInput(w.pay), { submit: true });
     expect(next.code).not.toBe("CUR-0001");
+  });
+
+  test("also clears a demo requirement moved to a real team, so it can seed again", async () => {
+    await seedDemoData(w.admin);
+    await db
+      .update(requirement)
+      .set({ teamId: w.pay })
+      .where(eq(requirement.title, "MR 支持多人会签审批"));
+
+    expect((await clearDemoData(w.admin)).requirements).toBe(17);
+    expect(await db.select().from(requirement)).toEqual([]);
+    expect((await seedDemoData(w.admin)).requirements).toBe(17);
+  });
+
+  test("recounts real requirements that took over demo supporters", async () => {
+    const real = await createRequirement(w.submitter, requirementInput(w.pay), { submit: true });
+    await seedDemoData(w.admin);
+    const [codeowners] = await db
+      .select()
+      .from(requirement)
+      .where(eq(requirement.title, "代码仓支持 CODEOWNERS 自动指派评审人"));
+    await transitionRequirement(actorFor(w.rat), codeowners.id, {
+      type: "decide",
+      outcome: "duplicate",
+      reason: "与已有需求重复",
+      duplicateOfId: real.id,
+    });
+    const [merged] = await db.select().from(requirement).where(eq(requirement.id, real.id));
+    expect(merged.plusOneCount).toBe(5);
+
+    await clearDemoData(w.admin);
+    const [after] = await db.select().from(requirement).where(eq(requirement.id, real.id));
+    expect(after.plusOneCount).toBe(0);
   });
 
   test("restarts numbering at CUR-0001 when nothing real is left", async () => {

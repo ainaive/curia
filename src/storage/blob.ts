@@ -4,7 +4,7 @@
  * Attachments are private: browsers upload directly (bypassing Vercel's
  * 4.5 MB request limit) and download through an authenticated route.
  */
-import { get } from "@vercel/blob";
+import { del, get } from "@vercel/blob";
 
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
@@ -34,6 +34,20 @@ export function isBlobUrl(url: string): boolean {
     return u.protocol === "https:" && u.hostname.endsWith(".blob.vercel-storage.com");
   } catch {
     return false;
+  }
+}
+
+/**
+ * Deletes stored files whose rows are already gone. Best effort: a failure
+ * only leaves an unreachable file behind, so it is logged rather than thrown.
+ */
+export async function deleteBlobs(urls: string[]): Promise<void> {
+  const blobs = urls.filter(isBlobUrl);
+  if (blobs.length === 0 || !storageEnabled()) return;
+  try {
+    await del(blobs);
+  } catch (error) {
+    console.error("Failed to delete blobs; they are orphaned in the store:", blobs, error);
   }
 }
 
