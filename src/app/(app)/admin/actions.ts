@@ -19,6 +19,7 @@ import {
 import { db } from "@/db";
 import { job } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { clearDemoData, seedDemoData } from "@/server/demo";
 import { drainJobs } from "@/server/jobs";
 import "@/server/job-handlers";
 
@@ -120,4 +121,25 @@ export async function retryJobsAction(): Promise<ActionResult> {
   return failed > 0
     ? { ok: false, message: `完成 ${done} 个，仍有 ${failed} 个失败` }
     : { ok: true, message: `已处理 ${done} 个任务` };
+}
+
+export async function seedDemoAction(): Promise<ActionResult> {
+  const user = await requireAdmin();
+  let created = 0;
+  const result = await run(async () => {
+    ({ requirements: created } = await seedDemoData(user));
+  }, "");
+  return result.ok ? { ok: true, message: `已生成 ${created} 条演示需求` } : result;
+}
+
+export async function clearDemoAction(_: ActionResult, form: FormData): Promise<ActionResult> {
+  const user = await requireAdmin();
+  if (form.get("confirm") !== "on") {
+    return { ok: false, message: "请先勾选确认，清除后无法恢复" };
+  }
+  let removed = 0;
+  const result = await run(async () => {
+    ({ requirements: removed } = await clearDemoData(user));
+  }, "");
+  return result.ok ? { ok: true, message: `已清除演示数据（${removed} 条需求）` } : result;
 }

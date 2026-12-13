@@ -26,6 +26,11 @@ export function userIsRat(user: ServiceUser): boolean {
   return user.roles.includes("rat") || user.roles.includes("rat_chair");
 }
 
+/** Admins, RAT members and the RAT chair may file a requirement for any team. */
+export function userCanFileForAnyTeam(user: ServiceUser): boolean {
+  return userIsAdmin(user) || userIsRat(user);
+}
+
 /** Raised for rule violations the user can fix; actions show the message as-is. */
 export class ServiceError extends Error {
   constructor(message: string) {

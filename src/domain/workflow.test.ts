@@ -3,6 +3,7 @@ import type { Status } from "./model";
 import {
   availableActions,
   canEditContent,
+  confirmationBypass,
   daysLate,
   isOverdue,
   transition,
@@ -43,6 +44,20 @@ describe("submission and liaison confirmation", () => {
   test("a liaison submitting for their own team skips confirmation", () => {
     const own = req("draft", { submitterId: "u-lia" });
     expect(to(transition(own, { type: "submit" }, liaison))).toBe("pending_review");
+  });
+
+  test("RAT members, the chair and admins skip confirmation for any team", () => {
+    for (const actor of [rat, chair, admin]) {
+      const own = req("draft", { submitterId: (actor as { id: string }).id });
+      expect(to(transition(own, { type: "submit" }, actor))).toBe("pending_review");
+      expect(to(transition({ ...own, status: "returned" }, { type: "resubmit" }, actor))).toBe(
+        "pending_review",
+      );
+    }
+    expect(confirmationBypass("t-pay", liaison)).toBe("liaison");
+    expect(confirmationBypass("t-pay", rat)).toBe("privileged");
+    expect(confirmationBypass("t-pay", otherLiaison)).toBeNull();
+    expect(confirmationBypass("t-pay", submitter)).toBeNull();
   });
 
   test("only the submitter can submit their draft", () => {

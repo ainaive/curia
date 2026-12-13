@@ -95,7 +95,11 @@ function describeEvent(e: RequirementDetail["events"][number], releaseNames: Map
     case "link":
       return "关联需求";
     case "submit":
-      return data.selfConfirmed ? "提交（接口人自确认）" : "提交需求";
+      return data.selfConfirmed
+        ? "提交（接口人自确认）"
+        : data.privilegedSubmit
+          ? "提交（RAT/管理员代提，免确认）"
+          : "提交需求";
     case "decide":
       return `RAT 决议：${STATUS_LABEL[e.toStatus!]}`;
     case "schedule":

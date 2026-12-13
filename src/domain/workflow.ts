@@ -224,11 +224,19 @@ function validateAllocations(allocations: AllocationInput[] | undefined): string
 }
 
 /**
- * The statuses a submission lands in: a liaison submitting for their own team
- * skips the confirmation step (and the history records it as self-confirmed).
+ * Why a submission for `teamId` may skip the liaison's confirmation, or null
+ * when it may not: the team's own liaison confirms by submitting, and RAT
+ * members and admins (who may file for any team) vouch for what they file.
  */
+export function confirmationBypass(teamId: string, actor: Actor): "liaison" | "privileged" | null {
+  if (isLiaisonOf(actor, teamId)) return "liaison";
+  if (isRat(actor) || isAdmin(actor)) return "privileged";
+  return null;
+}
+
+/** The status a submission lands in; the history records any bypass. */
 function submissionTarget(req: RequirementSnapshot, actor: Actor): Status {
-  return isLiaisonOf(actor, req.teamId) ? "pending_review" : "submitted";
+  return confirmationBypass(req.teamId, actor) ? "pending_review" : "submitted";
 }
 
 export function transition(

@@ -23,6 +23,7 @@ import { requirementCode, STATUS_LABEL, DECISION_OUTCOMES } from "@/domain/model
 import { suggestPriority } from "@/domain/priority";
 import {
   canEditContent,
+  confirmationBypass,
   daysLate,
   transition,
   type Action,
@@ -30,7 +31,7 @@ import {
   type AllocationInput,
   type RequirementSnapshot,
 } from "@/domain/workflow";
-import { actorFor, ServiceError, userIsAdmin, type ServiceUser } from "./actor";
+import { actorFor, ServiceError, userCanFileForAnyTeam, type ServiceUser } from "./actor";
 import { enqueueJob } from "./jobs";
 import { liaisonIds, notify, usersWithRole, watcherIds } from "./notify";
 import type { RequirementInput } from "./schemas";
@@ -55,7 +56,7 @@ async function loadForUpdate(tx: Executor, id: string): Promise<RequirementRow> 
 }
 
 function assertTeamAllowed(user: ServiceUser, teamId: string) {
-  if (!userIsAdmin(user) && !user.teams.some((t) => t.id === teamId)) {
+  if (!userCanFileForAnyTeam(user) && !user.teams.some((t) => t.id === teamId)) {
     throw new ServiceError("只能为自己所在的团队提交需求");
   }
 }
@@ -155,6 +156,20 @@ export async function updateRequirement(user: ServiceUser, id: string, input: Re
     if (row.status === "scheduled") {
       await enqueueJob(tx, "atomgit.sync", { requirementId: id }, `atomgit.sync:${id}`);
     }
+    // Confirmation belongs to the current team, so a requirement moved while
+    // awaiting it would otherwise sit unseen by the team that now owns it.
+    if (row.status === "submitted" && input.teamId !== row.teamId) {
+      await notify(
+        tx,
+        await liaisonIds(tx, input.teamId),
+        {
+          requirementId: id,
+          kind: "needs_confirmation",
+          title: `需求已转到你的团队，待你确认：${requirementCode(row.seq)} ${input.title}`,
+        },
+        { exclude: user.id },
+      );
+    }
   });
 }
 
@@ -246,7 +261,7 @@ async function applyTransition(
     await enqueueJob(tx, "atomgit.sync", { requirementId: row.id }, `atomgit.sync:${row.id}`);
   }
 
-  await notifyTransition(tx, row, action, result.to, result.reason, actorId);
+  await notifyTransition(tx, row, action, actor, result.to, result.reason, actorId);
   return result.to;
 }
 
@@ -259,9 +274,14 @@ function eventData(
   switch (action.type) {
     case "submit":
     case "resubmit":
-      return actor.kind === "user" && actor.liaisonTeamIds.includes(row.teamId)
-        ? { selfConfirmed: true }
-        : null;
+      switch (confirmationBypass(row.teamId, actor)) {
+        case "liaison":
+          return { selfConfirmed: true };
+        case "privileged":
+          return { privilegedSubmit: true };
+        default:
+          return null;
+      }
     case "decide":
       return {
         outcome: action.outcome,
@@ -325,7 +345,19 @@ async function transferPlusOnes(tx: Executor, dup: RequirementRow, targetId: str
     .onConflictDoNothing();
 }
 
-async function recountPlusOnes(tx: Executor, requirementId: string) {
+/** Call inside the transaction that changed the +1 rows. */
+export async function recountPlusOnes(tx: Executor, requirementId: string) {
+  // Lock first, in its own statement. A lone UPDATE that waits on this row
+  // keeps the snapshot it started with, so it misses +1s committed by whoever
+  // held the lock and stores a count that is short. Once the lock is held,
+  // the next statement reads everything committed before it. NO KEY UPDATE is
+  // what the UPDATE takes anyway; FOR UPDATE would deadlock against the key
+  // share each concurrent plus_one insert holds on this row.
+  await tx
+    .select({ id: requirement.id })
+    .from(requirement)
+    .where(eq(requirement.id, requirementId))
+    .for("no key update");
   await tx
     .update(requirement)
     .set({
@@ -346,6 +378,7 @@ async function notifyTransition(
   tx: Executor,
   row: RequirementRow,
   action: Action,
+  actor: Actor,
   to: RequirementRow["status"],
   reason: string | null,
   actorId: string | null,
@@ -371,6 +404,18 @@ async function notifyTransition(
             ...base,
             kind: "needs_confirmation",
             title: `新需求待你确认：${subject}`,
+          },
+          opts,
+        );
+      } else if (confirmationBypass(row.teamId, actor) === "privileged") {
+        // Nobody on the team confirmed it, so tell its liaisons it was filed in their name.
+        await notify(
+          tx,
+          await liaisonIds(tx, row.teamId),
+          {
+            ...base,
+            kind: "filed_for_team",
+            title: `RAT/管理员为你的团队提交了需求，已进入待评审：${subject}`,
           },
           opts,
         );
