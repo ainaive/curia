@@ -39,6 +39,8 @@ export interface RequirementFormValues {
   urgency: Urgency | "";
   urgencyReason: string;
   watcherIds: string[];
+  /** Who the requirement is really from, when a RAT member or admin files it for them. */
+  onBehalfOf?: string;
 }
 
 const TEMPLATE = "【背景】\n\n【期望】\n\n【验收标准】\n1. \n";
@@ -144,11 +146,17 @@ export function RequirementForm({
   teams,
   users,
   liaisonNames,
+  privileged = false,
+  liaisonTeamIds = [],
 }: {
   initial: RequirementFormValues;
   teams: { id: string; name: string }[];
   users: { id: string; name: string }[];
   liaisonNames: Record<string, string[]>;
+  /** RAT members and admins file for any team and skip liaison confirmation. */
+  privileged?: boolean;
+  /** Teams the user is a liaison for: submitting for them counts as confirming. */
+  liaisonTeamIds?: string[];
 }) {
   const [state, action, pending] = useActionState<FormState, FormData>(saveRequirement, {
     ok: true,
@@ -183,6 +191,7 @@ export function RequirementForm({
   }, [v.title, v.descriptionMd, isEdit]);
 
   const liaisons = liaisonNames[v.teamId] ?? [];
+  const skipsConfirmation = privileged || liaisonTeamIds.includes(v.teamId);
 
   return (
     <form action={action} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]" noValidate>
@@ -245,6 +254,23 @@ export function RequirementForm({
               />
             </Field>
           </div>
+          {privileged && !isEdit && (
+            <Field
+              label="代谁提交"
+              hint="选填，需求实际提出人的姓名，会显示在需求详情中"
+              htmlFor="onBehalfOf"
+            >
+              <input
+                id="onBehalfOf"
+                name="onBehalfOf"
+                value={v.onBehalfOf ?? ""}
+                onChange={(e) => set("onBehalfOf", e.target.value)}
+                maxLength={60}
+                className={inputCls}
+                placeholder="例如：支付中台 王磊"
+              />
+            </Field>
+          )}
           <Field label="需求类型" required error={errors.type}>
             <div role="radiogroup" aria-label="需求类型" className="flex flex-wrap gap-2">
               {REQUIREMENT_TYPES.map((t) => (
@@ -399,11 +425,18 @@ export function RequirementForm({
         </Section>
 
         <div className="flex flex-wrap items-center justify-end gap-3">
-          {liaisons.length > 0 && canSubmit && (
+          {canSubmit && skipsConfirmation ? (
             <p className="mr-auto text-sm text-muted-foreground">
-              提交后将通知 <b className="font-medium text-foreground">{liaisons.join("、")}</b>
-              （团队接口人）确认
+              提交后无需接口人确认，直接进入 RAT 待评审池
             </p>
+          ) : (
+            liaisons.length > 0 &&
+            canSubmit && (
+              <p className="mr-auto text-sm text-muted-foreground">
+                提交后将通知 <b className="font-medium text-foreground">{liaisons.join("、")}</b>
+                （团队接口人）确认
+              </p>
+            )
           )}
           {isEdit ? (
             <>
@@ -516,7 +549,14 @@ export function RequirementForm({
           <h2 className="mb-3 text-sm font-semibold">之后会发生什么</h2>
           <ol className="flex flex-col gap-3 text-sm">
             {[
-              ["团队接口人确认", "通常 1 个工作日内，可能退回补充"],
+              skipsConfirmation
+                ? [
+                    "跳过接口人确认",
+                    privileged
+                      ? "你是 RAT 成员或管理员，提交即进入待评审"
+                      : "你是该团队接口人，提交即视为确认",
+                  ]
+                : ["团队接口人确认", "通常 1 个工作日内，可能退回补充"],
               ["RAT 例会评审", "决议附理由，对你可见"],
               ["排期到版本", "晚于期望日期时会通知你"],
               ["同步为 AtomGit Issue", "开发进度自动回写到 Curia"],

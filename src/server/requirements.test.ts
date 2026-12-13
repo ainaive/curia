@@ -83,6 +83,28 @@ describe("createRequirement", () => {
     const r = await createRequirement(w.liaison, requirementInput(w.pay), { submit: true });
     expect(r.status).toBe("pending_review");
   });
+
+  test("RAT members and admins file for any team, straight into review", async () => {
+    const r = await createRequirement(w.rat, requirementInput(w.pay), {
+      submit: true,
+      onBehalfOf: "王磊",
+    });
+    expect(r.status).toBe("pending_review");
+    const row = await load(r.id);
+    expect(row).toMatchObject({ teamId: w.pay, submitterId: "rat", onBehalfOf: "王磊" });
+
+    const [submitted] = await db
+      .select()
+      .from(requirementEvent)
+      .where(and(eq(requirementEvent.requirementId, r.id), eq(requirementEvent.action, "submit")));
+    expect(submitted.data).toEqual({ privilegedSubmit: true });
+
+    const notes = await db.select().from(notification).where(eq(notification.userId, "lia"));
+    expect(notes.map((n) => n.kind)).toEqual(["filed_for_team"]);
+
+    const byAdmin = await createRequirement(w.admin, requirementInput(w.fe), { submit: true });
+    expect(byAdmin.status).toBe("pending_review");
+  });
 });
 
 describe("transitions", () => {

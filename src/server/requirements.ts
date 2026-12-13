@@ -23,6 +23,7 @@ import { requirementCode, STATUS_LABEL, DECISION_OUTCOMES } from "@/domain/model
 import { suggestPriority } from "@/domain/priority";
 import {
   canEditContent,
+  confirmationBypass,
   daysLate,
   transition,
   type Action,
@@ -30,7 +31,7 @@ import {
   type AllocationInput,
   type RequirementSnapshot,
 } from "@/domain/workflow";
-import { actorFor, ServiceError, userIsAdmin, type ServiceUser } from "./actor";
+import { actorFor, ServiceError, userCanFileForAnyTeam, type ServiceUser } from "./actor";
 import { enqueueJob } from "./jobs";
 import { liaisonIds, notify, usersWithRole, watcherIds } from "./notify";
 import type { RequirementInput } from "./schemas";
@@ -55,7 +56,7 @@ async function loadForUpdate(tx: Executor, id: string): Promise<RequirementRow> 
 }
 
 function assertTeamAllowed(user: ServiceUser, teamId: string) {
-  if (!userIsAdmin(user) && !user.teams.some((t) => t.id === teamId)) {
+  if (!userCanFileForAnyTeam(user) && !user.teams.some((t) => t.id === teamId)) {
     throw new ServiceError("只能为自己所在的团队提交需求");
   }
 }
@@ -246,7 +247,7 @@ async function applyTransition(
     await enqueueJob(tx, "atomgit.sync", { requirementId: row.id }, `atomgit.sync:${row.id}`);
   }
 
-  await notifyTransition(tx, row, action, result.to, result.reason, actorId);
+  await notifyTransition(tx, row, action, actor, result.to, result.reason, actorId);
   return result.to;
 }
 
@@ -259,9 +260,14 @@ function eventData(
   switch (action.type) {
     case "submit":
     case "resubmit":
-      return actor.kind === "user" && actor.liaisonTeamIds.includes(row.teamId)
-        ? { selfConfirmed: true }
-        : null;
+      switch (confirmationBypass(row.teamId, actor)) {
+        case "liaison":
+          return { selfConfirmed: true };
+        case "privileged":
+          return { privilegedSubmit: true };
+        default:
+          return null;
+      }
     case "decide":
       return {
         outcome: action.outcome,
@@ -346,6 +352,7 @@ async function notifyTransition(
   tx: Executor,
   row: RequirementRow,
   action: Action,
+  actor: Actor,
   to: RequirementRow["status"],
   reason: string | null,
   actorId: string | null,
@@ -371,6 +378,18 @@ async function notifyTransition(
             ...base,
             kind: "needs_confirmation",
             title: `新需求待你确认：${subject}`,
+          },
+          opts,
+        );
+      } else if (confirmationBypass(row.teamId, actor) === "privileged") {
+        // Nobody on the team confirmed it, so tell its liaisons it was filed in their name.
+        await notify(
+          tx,
+          await liaisonIds(tx, row.teamId),
+          {
+            ...base,
+            kind: "filed_for_team",
+            title: `RAT/管理员为你的团队提交了需求，已进入待评审：${subject}`,
           },
           opts,
         );

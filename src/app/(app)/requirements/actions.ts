@@ -12,7 +12,7 @@ import { drainJobs, enqueueJob } from "@/server/jobs";
 import "@/server/job-handlers";
 import { db } from "@/db";
 import { isBlobUrl } from "@/storage/blob";
-import { userIsAdmin, userIsRat } from "@/server/actor";
+import { userCanFileForAnyTeam, userIsAdmin, userIsRat } from "@/server/actor";
 import {
   addAttachment,
   addComment,
@@ -70,7 +70,11 @@ export async function saveRequirement(_prev: FormState, form: FormData): Promise
       await updateRequirement(user, id, parsed.data);
       code = str(form, "code");
     } else {
-      ({ code } = await createRequirement(user, parsed.data, { submit }));
+      const onBehalfOf = userCanFileForAnyTeam(user) ? str(form, "onBehalfOf").slice(0, 60) : "";
+      ({ code } = await createRequirement(user, parsed.data, {
+        submit,
+        onBehalfOf: onBehalfOf || null,
+      }));
     }
   } catch (error) {
     return failure(error);
