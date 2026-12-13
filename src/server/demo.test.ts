@@ -14,7 +14,7 @@ import {
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import { clearDemoData, DEMO_TEAM_IDS, demoDataStatus, seedDemoData } from "./demo";
 import { actorFor } from "./actor";
-import { createRequirement, transitionRequirement } from "./requirements";
+import { addAttachment, createRequirement, transitionRequirement } from "./requirements";
 
 let w: World;
 
@@ -182,6 +182,30 @@ describe("clearDemoData", () => {
     await clearDemoData(w.admin);
     const [after] = await db.select().from(requirement).where(eq(requirement.id, real.id));
     expect(after.plusOneCount).toBe(0);
+  });
+
+  test("deletes demo files, except one a real attachment still uses", async () => {
+    const real = await createRequirement(w.submitter, requirementInput(w.pay), { submit: true });
+    await seedDemoData(w.admin);
+    const [demo] = await db
+      .select()
+      .from(requirement)
+      .where(eq(requirement.title, "代码仓支持 CODEOWNERS 自动指派评审人"));
+    const file = (name: string, requirementId: string) => ({
+      requirementId,
+      url: `https://store.private.blob.vercel-storage.com/${name}`,
+      pathname: name,
+      name,
+      size: 1,
+      contentType: "image/png",
+    });
+    await addAttachment(w.admin, file("demo.png", demo.id));
+    await addAttachment(w.admin, file("shared.png", demo.id));
+    await addAttachment(w.submitter, file("shared.png", real.id));
+
+    const deleted: string[] = [];
+    await clearDemoData(w.admin, async (urls) => void deleted.push(...urls));
+    expect(deleted).toEqual(["https://store.private.blob.vercel-storage.com/demo.png"]);
   });
 
   test("restarts numbering at CUR-0001 when nothing real is left", async () => {

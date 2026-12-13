@@ -229,7 +229,10 @@ async function backdate(id: string, daysAgo: number) {
  * Removes the demo data set, including anything real users filed under the
  * demo teams while trying it out. Issues already created on AtomGit stay.
  */
-export async function clearDemoData(admin: ServiceUser): Promise<{ requirements: number }> {
+export async function clearDemoData(
+  admin: ServiceUser,
+  deleteFiles: (urls: string[]) => Promise<void> = deleteBlobs,
+): Promise<{ requirements: number }> {
   assertAdmin(admin);
   const { removed, files } = await db.transaction(async (tx) => {
     // A demo requirement an admin moved to a real team is still demo data, and
@@ -290,9 +293,19 @@ export async function clearDemoData(admin: ServiceUser): Promise<{ requirements:
     if (left.n === 0) {
       await tx.execute(sql`alter table requirement alter column seq restart with 1`);
     }
-    return { removed: reqIds.length, files };
+    // Nothing stops one stored file being attached twice, and a real
+    // attachment that shares it must keep it.
+    const shared =
+      files.length > 0
+        ? await tx
+            .select({ url: attachment.url })
+            .from(attachment)
+            .where(inArray(attachment.url, files))
+        : [];
+    const kept = new Set(shared.map((a) => a.url));
+    return { removed: reqIds.length, files: files.filter((url) => !kept.has(url)) };
   });
   // Only once the rows are gone for good: a rollback must not lose files.
-  await deleteBlobs(files);
+  await deleteFiles(files);
   return { requirements: removed };
 }
