@@ -103,7 +103,8 @@ not in the org, so it is refused whenever an org is configured.
    - Imports are limited to the importer's liaison teams (all teams for admins), and each
      import job to its creator or an admin.
 5. **Read queries**: everyone sees everything except other people's drafts (the `visibility()`
-   filter in `src/server/queries.ts`). Attachments are served to any signed-in user.
+   filter in `src/server/queries.ts`). The attachment route applies the same filter through
+   `getAttachment()`.
 
 ## Permission matrix
 

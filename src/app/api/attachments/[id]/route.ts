@@ -1,15 +1,16 @@
-import { eq } from "drizzle-orm";
-import { db } from "@/db";
-import { attachment } from "@/db/schema";
 import { auth } from "@/lib/auth/auth";
+import { getAttachment } from "@/server/queries";
 import { openPrivateBlob } from "@/storage/blob";
 
-/** Streams a private attachment to any signed-in user (all requirements are visible internally). */
+/**
+ * Streams a private attachment to a signed-in user who can see its
+ * requirement: anyone, except for another user's draft.
+ */
 export async function GET(request: Request, ctx: RouteContext<"/api/attachments/[id]">) {
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session) return new Response("Unauthorized", { status: 401 });
   const { id } = await ctx.params;
-  const [row] = await db.select().from(attachment).where(eq(attachment.id, id));
+  const row = await getAttachment(id, session.user.id);
   if (!row) return new Response("Not found", { status: 404 });
   const blob = await openPrivateBlob(row.url);
   if (!blob) return new Response("Not found", { status: 404 });

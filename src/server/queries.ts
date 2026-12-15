@@ -132,8 +132,8 @@ function tabCondition(tab: ListTab, u: ServiceUser): SQL | undefined {
 }
 
 /** Drafts are private to their author. */
-function visibility(u: ServiceUser): SQL {
-  return or(ne(requirement.status, "draft"), eq(requirement.submitterId, u.id))!;
+function visibility(viewerId: string): SQL {
+  return or(ne(requirement.status, "draft"), eq(requirement.submitterId, viewerId))!;
 }
 
 function filterConditions(f: ListFilters): SQL[] {
@@ -182,7 +182,7 @@ export async function listRequirements(
   f: ListFilters,
   { all = false }: { all?: boolean } = {},
 ) {
-  const where = and(visibility(u), tabCondition(f.tab, u), ...filterConditions(f));
+  const where = and(visibility(u.id), tabCondition(f.tab, u), ...filterConditions(f));
   const submitter = alias(user, "submitter");
 
   const [rows, [{ total }], counts] = await Promise.all([
@@ -243,7 +243,7 @@ export async function tabCounts(u: ServiceUser): Promise<Record<ListTab, number>
       overdue: count("overdue"),
     })
     .from(requirement)
-    .where(visibility(u));
+    .where(visibility(u.id));
   return row;
 }
 
@@ -371,6 +371,16 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
 }
 
 export type RequirementDetail = NonNullable<Awaited<ReturnType<typeof getRequirementByCode>>>;
+
+/** An attachment, or null when its requirement is someone else's draft. */
+export async function getAttachment(id: string, viewerId: string) {
+  const [row] = await db
+    .select({ a: attachment })
+    .from(attachment)
+    .innerJoin(requirement, eq(requirement.id, attachment.requirementId))
+    .where(and(eq(attachment.id, id), visibility(viewerId)));
+  return row?.a ?? null;
+}
 
 // ---------------------------------------------------------------------------
 // Reference data

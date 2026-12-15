@@ -16,8 +16,9 @@ design documents and screenshots.
   `requirements/`, for allowed content types, up to 20 MB, with a random suffix.
 - The client then calls `addAttachmentAction`. It accepts only Blob-store URLs (`isBlobUrl`) and
   checks that the user may edit the requirement.
-- `/api/attachments/[id]` streams the file to any signed-in user with `private, max-age=300`
-  caching and `nosniff`, because every requirement is visible to every signed-in user.
+- `/api/attachments/[id]` streams the file, with `private, max-age=300` caching and `nosniff`,
+  to any signed-in user who can see the requirement. That is everyone, except for another
+  user's draft (`getAttachment()` in `src/server/queries.ts`).
 - Without `BLOB_READ_WRITE_TOKEN`, attachments are disabled and the UI says so.
 
 ## Consequences
