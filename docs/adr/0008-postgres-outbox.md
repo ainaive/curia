@@ -1,0 +1,38 @@
+# 0008. A Postgres outbox instead of a job-queue service
+
+- Status: Accepted
+- Date: 2026-12-12
+- Source: f9e5311, 5280ad5
+
+## Context
+
+Scheduling a requirement must create AtomGit issues, and many changes send email. Doing that
+inside the request would make users wait on AtomGit and lose work when it fails. A queue like
+pg-boss needs an always-on worker, which Vercel doesn't offer, and a hosted queue would add a
+service and a vendor.
+
+## Decision
+
+- Use a `job` table as an outbox (`src/server/jobs.ts`). `enqueueJob(tx, …)` writes jobs in the
+  **same transaction** as the change that causes them, so a rollback leaves no job behind and a
+  commit never loses one.
+- Drain it opportunistically:
+  - `kickJobs()` runs up to 10 jobs in `after()`, once the response has been sent;
+  - the webhook route and the 立即同步 / 重试 buttons drain too;
+  - `/api/cron/tick` drains 50 and is the safety net.
+- Claim jobs with `FOR UPDATE SKIP LOCKED`, so concurrent drains never run the same job. A lock
+  older than 5 minutes counts as a dead worker.
+- Retry with exponential backoff, from 30 seconds up to 1 hour, for 8 attempts, then mark the
+  job `failed`. Optional dedupe keys collapse repeat requests, for example one pending
+  `atomgit.sync` per requirement.
+- Handlers must be idempotent.
+
+## Consequences
+
+- No extra infrastructure, and the same design runs on any host that can call an HTTP cron.
+- With the daily cron (Vercel Hobby), a job that fails after the response may wait up to a day
+  for its retry. A faster schedule or an external scheduler fixes that.
+- Every module that drains jobs must import `src/server/job-handlers.ts` to register the
+  handlers.
+- A dedupe-key enqueue that arrives while the job is `running` does not re-arm it. See
+  [background-jobs.md](../design/background-jobs.md#known-limit).

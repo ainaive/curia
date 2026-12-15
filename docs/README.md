@@ -13,6 +13,7 @@ it in the app.
 | [design/auth-and-permissions.md](design/auth-and-permissions.md) | Sign-in, the org gate, roles and where permissions are checked              |
 | [design/excel-import.md](design/excel-import.md)                 | The four-step import wizard                                                 |
 | [atomgit-api-notes.md](atomgit-api-notes.md)                     | What the GitCode v5 API does, what Curia assumes, what the spike verified   |
+| [adr/](adr/README.md)                                            | Why things are the way they are: one record per decision                    |
 
 The UI design canvas (9 artboards, Chinese UI) is at
 <https://claude.ai/artifact/DmVLZYRFeTFh57aZogXBX7>.
