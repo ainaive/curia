@@ -1,15 +1,29 @@
-import { Plus, Search } from "lucide-react";
+import { CircleHelp, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { findChapter, manualHref, type ManualTarget } from "@/lib/manual/chapters";
 
 export interface Crumb {
   label: string;
   href?: string;
 }
 
-/** The white top bar from the design: breadcrumb, global search and the submit button. */
-export function PageHeader({ crumbs, actions }: { crumbs: Crumb[]; actions?: ReactNode }) {
+/**
+ * The white top bar from the design: breadcrumb, global search, an optional
+ * link to this page's manual chapter, and the submit button.
+ */
+export function PageHeader({
+  crumbs,
+  actions,
+  help,
+}: {
+  crumbs: Crumb[];
+  actions?: ReactNode;
+  /** Manual chapter (optionally `chapter#heading`) explaining this page. */
+  help?: ManualTarget;
+}) {
+  const helpTitle = help ? findChapter(help.split("#")[0])?.title : undefined;
   return (
     <header className="flex min-h-16 flex-wrap items-center gap-4 border-b bg-card px-8 py-3 max-sm:px-4">
       <nav aria-label="面包屑" className="text-sm text-muted-foreground">
@@ -39,6 +53,17 @@ export function PageHeader({ crumbs, actions }: { crumbs: Crumb[]; actions?: Rea
           />
         </label>
       </form>
+      {help && (
+        <Link
+          href={manualHref(help)}
+          aria-label={`帮助：${helpTitle ?? "使用手册"}`}
+          title="查看本页的使用说明"
+          className="flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted-foreground no-underline hover:bg-muted hover:text-primary"
+        >
+          <CircleHelp className="size-4" aria-hidden />
+          <span className="max-sm:hidden">帮助</span>
+        </Link>
+      )}
       {actions ?? (
         <Button asChild className="h-10">
           <Link href="/requirements/new">

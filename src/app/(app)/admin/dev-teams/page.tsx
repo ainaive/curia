@@ -65,7 +65,7 @@ export default async function DevTeamsPage() {
   const teams = await db.select().from(devTeam).orderBy(desc(devTeam.archived), devTeam.name);
   return (
     <>
-      <PageHeader crumbs={[{ label: "管理" }, { label: "开发团队" }]} />
+      <PageHeader help="admin#开发团队" crumbs={[{ label: "管理" }, { label: "开发团队" }]} />
       <PageBody>
         <PageTitle
           title="开发团队"

@@ -44,7 +44,7 @@ export default async function SettingsPage() {
   const webhookUrl = `${siteUrl()}/api/webhooks/atomgit`;
   return (
     <>
-      <PageHeader crumbs={[{ label: "管理" }, { label: "系统设置" }]} />
+      <PageHeader help="admin#系统设置" crumbs={[{ label: "管理" }, { label: "系统设置" }]} />
       <PageBody>
         <PageTitle
           title="系统设置"

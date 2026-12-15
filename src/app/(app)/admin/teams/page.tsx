@@ -25,7 +25,10 @@ export default async function TeamsPage() {
   const teams = await teamsWithMembers();
   return (
     <>
-      <PageHeader crumbs={[{ label: "管理" }, { label: "团队与接口人" }]} />
+      <PageHeader
+        help="admin#团队与接口人"
+        crumbs={[{ label: "管理" }, { label: "团队与接口人" }]}
+      />
       <PageBody>
         <PageTitle
           title="团队与接口人"

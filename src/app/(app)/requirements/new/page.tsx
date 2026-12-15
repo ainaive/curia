@@ -24,6 +24,7 @@ export default async function NewRequirementPage() {
   return (
     <>
       <PageHeader
+        help="submit#填写需求"
         crumbs={[{ label: "需求列表", href: "/requirements" }, { label: "提交需求" }]}
         actions={<span />}
       />

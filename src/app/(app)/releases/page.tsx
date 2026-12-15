@@ -34,7 +34,7 @@ export default async function ReleasesPage() {
 
   return (
     <>
-      <PageHeader crumbs={[{ label: "评审与排期" }, { label: "版本排期" }]} />
+      <PageHeader help="releases" crumbs={[{ label: "评审与排期" }, { label: "版本排期" }]} />
       <PageBody>
         <PageTitle
           title="版本排期"
