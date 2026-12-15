@@ -153,3 +153,37 @@
     padding: 0.3em 0.6em;
   }
 }
+
+/* The in-app manual (docs/manual): long-form, so real heading sizes and full-width tables. */
+@layer components {
+  .manual h1 {
+    font-size: 1.5rem;
+    line-height: 2rem;
+    font-weight: 700;
+  }
+  .manual h2 {
+    margin-top: 1.75em;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.3em;
+    font-size: 1.15rem;
+  }
+  .manual h3 {
+    margin-top: 1.4em;
+    font-size: 1rem;
+  }
+  .manual :is(h1, h2, h3) {
+    scroll-margin-top: 1.5rem;
+  }
+  .manual table {
+    width: 100%;
+  }
+  .manual th {
+    background: var(--muted);
+    text-align: left;
+    font-weight: 600;
+  }
+  .manual td,
+  .manual th {
+    vertical-align: top;
+  }
+}

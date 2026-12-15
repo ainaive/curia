@@ -27,7 +27,7 @@ src/db/            Drizzle schema, pool, migration runner, dev seed
 src/lib/           config getters, auth (better-auth + session helpers), formatting
 scripts/           fake AtomGit, API spike, e2e server, db reset
 test/, e2e/        DB test preload + fixtures; Playwright specs
-docs/              architecture, design notes, ADRs, operations, development
+docs/              architecture, design notes, ADRs, operations, development; manual/ is /help
 ```
 
 ## Commands
@@ -90,11 +90,12 @@ bun run fake-atomgit  # dev AtomGit on :4010 (OAuth, issues, milestones, webhook
 
 ## Docs to keep current
 
-| When you change                                      | Update                                               |
-| ---------------------------------------------------- | ---------------------------------------------------- |
-| How a subsystem behaves                              | its note in `docs/design/`                           |
-| An architectural choice, or one that is hard to undo | add an ADR in `docs/adr/` (supersede, don't rewrite) |
-| An environment variable                              | `.env.example` and the table in `docs/operations.md` |
+| When you change                                      | Update                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------ |
+| A screen, a UI label or a user-visible flow          | the chapter in `docs/manual/` (Chinese); `bun run test` checks its links |
+| How a subsystem behaves                              | its note in `docs/design/`                                               |
+| An architectural choice, or one that is hard to undo | add an ADR in `docs/adr/` (supersede, don't rewrite)                     |
+| An environment variable                              | `.env.example` and the table in `docs/operations.md`                     |
 
 ## Commits
 

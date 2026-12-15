@@ -15,6 +15,8 @@ const nextConfig: NextConfig = {
         loaders: ["@tailwindcss/turbopack"],
         as: "*.css",
       },
+      // The in-app manual (docs/manual/*.md) is imported as plain strings.
+      "*.md": { type: "text" },
     },
   },
 };

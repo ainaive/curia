@@ -193,3 +193,17 @@ event to the notification table in [requirement-workflow.md](design/requirement-
 
 Read it through a getter in `src/lib/config.ts`, so tests can change it at runtime. Document it
 in `.env.example` and in the table in [operations.md](operations.md#environment-variables).
+
+### Update the manual
+
+The Chinese manual in `docs/manual/` is served at `/help`. Update it in the same change as the UI.
+
+- Quote labels exactly as they appear in the code.
+- Link chapters with relative links such as `./submit.md#谁可以编辑`; the app rewrites them to
+  `/help/...`. Keep headings plain text.
+- A new chapter needs an entry in `MANUAL_CHAPTERS` (`src/lib/manual/chapters.ts`) and an import
+  in `src/app/(app)/help/content.ts`.
+- Point a page's help icon at its chapter with `<PageHeader help="submit" />`, or with a heading
+  anchor: `help="admin#系统设置"`.
+- `bun run test` fails on a missing chapter file, a wrong title, or a broken link, anchor or
+  `help` target.

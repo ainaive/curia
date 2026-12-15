@@ -29,6 +29,7 @@ function sectionsFor(user: CurrentUser, unread: number): NavSection[] {
       ...(isAdmin || isLiaisonUser(user)
         ? [{ href: "/import", label: "Excel 导入", icon: "import" as const }]
         : []),
+      { href: "/help", label: "帮助", icon: "help" },
     ],
   };
   const review: NavSection = {
