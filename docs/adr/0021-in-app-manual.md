@@ -26,8 +26,9 @@ but most users never open GitHub.
   repo, but there is no reason to allow HTML in it either.
 - Link every screen to its chapter through `PageHeader`'s `help` prop, and add 帮助 to the
   sidebar.
-- `src/lib/manual/chapters.test.ts` fails the build when a chapter file, title, cross-link,
-  anchor or page `help` target goes missing.
+- `src/lib/manual/chapters.test.ts` fails `bun run test`, and so `bun run verify` and CI, when
+  a chapter file, title, cross-link, anchor or page `help` target goes missing. `next build`
+  alone doesn't run it.
 - Developer documentation stays in English in `docs/`. Deployment and environment setup belong
   there, not in the in-app manual.
 

@@ -46,8 +46,10 @@ flowchart LR
 - **Vercel** runs the app on the Node runtime in `sin1`. Neon, also in Singapore, provides
   Postgres. A private Vercel Blob store holds attachments. Resend sends email only when
   `RESEND_API_KEY` is set.
-- **Cron** calls `/api/cron/tick` once a day by default. The tick catches anything webhooks and
-  post-response work missed; see [background-jobs.md](design/background-jobs.md).
+- **Cron** calls `/api/cron/tick` once a day by default. The tick runs jobs that post-response
+  work left behind and reconciles issue states that webhooks missed, up to 100 changed issues
+  per repo ([atomgit-sync.md](design/atomgit-sync.md#reconcile-cron)); see
+  [background-jobs.md](design/background-jobs.md).
 
 ## Code layers
 
@@ -89,8 +91,8 @@ These rules are a convention: no lint rule enforces them. A few known exceptions
 
 - Some pages, actions and route handlers query `db` directly for simple reads or writes: the
   sidebar's unread count (`src/app/(app)/shell.tsx`), the notifications page and its
-  mark-all-read action, the dev-teams page, the job-retry admin action, and the attachment,
-  webhook and cron routes.
+  mark-all-read action, the dev-teams page, the edit page's watcher list, the 立即同步 and
+  job-retry actions, and the webhook and cron routes.
 - `src/server` and `src/integrations/atomgit` depend on each other.
   `src/server/job-handlers.ts` imports the sync functions, and `sync.ts` calls back into
   `transitionRequirement` for automatic delivery.

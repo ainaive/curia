@@ -129,19 +129,19 @@ You can trigger a tick by hand the same way. It responds with
 
 ## Troubleshooting
 
-| Symptom                                                                       | Likely cause and fix                                                                                                                                                                                     |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sign-in ends on "登录失败：无法读取 AtomGit 账号信息，或你的账号不在组织内。" | The user isn't an active member of `ATOMGIT_ORG`, or production has no org and no opt-out (the log says `ATOMGIT_ORG is not set; refusing sign-in`). Check the variables and the person's org membership |
-| Sign-in fails right after AtomGit                                             | The OAuth redirect URI doesn't match the domain, or the user arrived on another origin. `BETTER_AUTH_URL` must equal the canonical origin                                                                |
-| An expected admin isn't one                                                   | Their login isn't in `CURIA_ADMIN_LOGINS` (it is compared lower-case and applied at sign-in), or they haven't signed in since it was added                                                               |
-| A team member can't be added (找不到用户 @x)                                  | The person has never signed in. Ask them to sign in once                                                                                                                                                 |
-| Scheduled, but the issue panel shows 待创建                                   | `atomgit.sync` is failing. Read its last error on 系统设置: usually a missing bot token, missing repo rights, or a wrong `owner/repo` on the dev team. Fix it, then retry                                |
-| Issues close, but requirements stay 已排期                                    | The release isn't marked 已发布 yet, or the webhook isn't arriving. Check 最近的 Webhook, register the hooks, or wait for the reconcile tick                                                             |
-| Webhook deliveries get 401                                                    | `ATOMGIT_WEBHOOK_SECRET` is unset or differs from the hook's password. Re-register after changing it                                                                                                     |
-| 暂缓 items don't come back on their date                                      | The cron isn't running or `CRON_SECRET` doesn't match. Call the tick by hand                                                                                                                             |
-| "附件存储未配置"                                                              | No `BLOB_READ_WRITE_TOKEN`. Link a Blob store                                                                                                                                                            |
-| No emails                                                                     | No `RESEND_API_KEY`, or the recipient has a hidden AtomGit email (`…@users.noreply.curia` addresses are skipped). Failed sends show as `email.notification` jobs                                         |
-| Local `.env.local` suddenly points at production                              | `vercel link`, `vercel blob create-store` and `vercel integration add` (without `--no-env-pull`) pull env into `.env.local`. Restore `DATABASE_URL=postgresql://localhost:5432/curia`                    |
+| Symptom                                                                       | Likely cause and fix                                                                                                                                                                                                                                        |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-in ends on "登录失败：无法读取 AtomGit 账号信息，或你的账号不在组织内。" | The user isn't an active member of `ATOMGIT_ORG`, or production has no org and no opt-out (the log says `ATOMGIT_ORG is not set; refusing sign-in`). Check the variables and the person's org membership                                                    |
+| Sign-in fails right after AtomGit                                             | The OAuth redirect URI doesn't match the domain, or the user arrived on another origin. `BETTER_AUTH_URL` must equal the canonical origin                                                                                                                   |
+| An expected admin isn't one                                                   | Their login isn't in `CURIA_ADMIN_LOGINS` (it is compared lower-case and applied at sign-in), or they haven't signed in since it was added                                                                                                                  |
+| A team member can't be added (找不到用户 @x)                                  | The person has never signed in. Ask them to sign in once                                                                                                                                                                                                    |
+| Scheduled, but the issue panel shows 待创建                                   | `atomgit.sync` is failing. Read its last error on 系统设置: usually a missing bot token, missing repo rights, or a wrong `owner/repo` on the dev team. Fix it, then retry                                                                                   |
+| Issues close, but requirements stay 已排期                                    | The release isn't marked 已发布 yet, or the webhook isn't arriving. Check 最近的 Webhook and register the hooks. Press 立即同步 on the requirement: the reconcile tick reads at most 100 changed issues per repo, so it can miss some                       |
+| Webhook deliveries get 401                                                    | `ATOMGIT_WEBHOOK_SECRET` is unset or differs from the hook's password. Registering again skips repos that already have the hook, so after changing the secret, update the password on each existing hook in AtomGit, or delete the hooks and register again |
+| 暂缓 items don't come back on their date                                      | The cron isn't running or `CRON_SECRET` doesn't match. Call the tick by hand                                                                                                                                                                                |
+| "附件存储未配置"                                                              | No `BLOB_READ_WRITE_TOKEN`. Link a Blob store                                                                                                                                                                                                               |
+| No emails                                                                     | No `RESEND_API_KEY`, or the recipient has a hidden AtomGit email (`…@users.noreply.curia` addresses are skipped). Failed sends show as `email.notification` jobs                                                                                            |
+| Local `.env.local` suddenly points at production                              | `vercel link`, `vercel blob create-store` and `vercel integration add` (without `--no-env-pull`) pull env into `.env.local`. Restore `DATABASE_URL=postgresql://localhost:5432/curia`                                                                       |
 
 ## Data and retention
 
@@ -160,9 +160,14 @@ You can trigger a tick by hand the same way. It responds with
 The code is written to make this a configuration change
 ([ADR 0014](adr/0014-vercel-now-portable-later.md)):
 
-1. **Build** a standalone server with `NEXT_OUTPUT=standalone bun run build`. Then copy
-   `.next/static` and `public/` next to `.next/standalone/` (a standard Next.js standalone
-   requirement) and run `node .next/standalone/server.js` in Docker or K8s.
+1. **Build** a standalone server with `NEXT_OUTPUT=standalone bun run build`. The standalone
+   output doesn't include the static assets, so copy them in, then start it in Docker or K8s:
+
+   ```bash
+   cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/
+   node .next/standalone/server.js
+   ```
+
 2. **Database.** Any Postgres ≥ 16. Run `bun run db:migrate` (or `bun src/db/migrate.ts`) before
    starting a new version.
 3. **Storage.** Replace the Vercel Blob calls in `src/storage/blob.ts` and

@@ -1,4 +1,4 @@
-# 0019. Demo data is played through the real services, with demo- ids
+# 0019. Demo data is played through the real services
 
 - Status: Accepted
 - Date: 2026-12-13
@@ -20,12 +20,18 @@ that can sign in. People still want to click through a populated Curia on the li
 - **Safety:**
   - Demo people have no AtomGit account, so they can't sign in, and their
     `@users.noreply.curia` addresses are never emailed.
-  - Nothing is scheduled and no dev teams are created, so nothing is ever written to AtomGit.
-  - Every row has a `demo-` id.
-- **Clear** removes exactly those rows, plus anything filed under the demo teams or by demo
-  people, and recounts +1s on real requirements that demo duplicates were merged into. Stored
-  files are deleted after the commit, and only those that no surviving attachment uses. If no
-  requirements remain, numbering restarts at CUR-0001.
+  - Generating schedules nothing and creates no dev teams, so it writes nothing to AtomGit.
+    Scheduling a demo requirement later, against a real dev team, does create issues in that
+    team's repo, and clearing doesn't remove them. The 系统设置 page says so.
+  - Demo teams, people and releases have `demo-` ids. The requirements are created by the real
+    services, so they and their history, comments and +1s have ordinary UUIDs.
+- **Clear** finds the requirements by demo team or demo submitter, so it also takes demo
+  requirements that were moved to a real team, and real requirements filed under a demo team.
+  Deleting them cascades to their history, comments, +1s, watchers and attachments, whoever
+  wrote them. It then removes the demo teams, the demo people and the demo releases nothing real
+  is scheduled into, and recounts +1s on real requirements that demo duplicates were merged into.
+  Stored files are deleted after the commit, and only those that no surviving attachment uses.
+  If no requirements remain, numbering restarts at CUR-0001.
 
 ## Consequences
 

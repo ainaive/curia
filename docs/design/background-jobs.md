@@ -43,8 +43,16 @@ new payload and `run_after = now()`:
 **Claiming.** `drainJobs(limit)` claims jobs with a single `UPDATE … WHERE id IN (SELECT … FOR
 UPDATE SKIP LOCKED)`. It picks due `pending` jobs, plus `running` jobs whose lock is more than
 5 minutes old (a worker that died). Concurrent drains, say `after()` and the cron at the same
-moment, therefore never run the same job. Claimed jobs run one at a time, outside any
+moment, therefore never claim the same job at once. Claimed jobs run one at a time, outside any
 transaction.
+
+`SKIP LOCKED` only protects the claim. `locked_at` is set once, when the batch is claimed, and
+nothing refreshes it. If a handler runs past 5 minutes, or a job waits that long behind the
+others in its batch, a second drain can claim it while the first is still working, and both run
+it. Handlers are written to survive a rerun after a crash, not two runs at the same moment: both
+could create the same AtomGit issue, or send the same email twice. On Vercel the tick's
+`maxDuration` is 300 s, so a drain is usually stopped around the time its locks go stale. A
+long-running server, such as the standalone build, has no such limit.
 
 **Retries.** A handler that throws sends its job back to `pending` with
 `run_after = now + min(1 h, 30 s × 2^(attempts − 1))`: 30 s, 1 min, 2 min, … up to 1 hour.

@@ -10,7 +10,7 @@ You need Bun ≥ 1.4, Node ≥ 24 and a Postgres ≥ 16 server. No AtomGit accou
 
 ```bash
 bun install
-cp .env.example .env.local     # then switch the ATOMGIT_* URLs to the fake server, as the file shows
+cp .env.example .env.local     # then set the fake-AtomGit URLs and OAuth placeholders it shows
 createdb curia                 # dev
 createdb curia_test            # bun test (reset on every run)
 createdb curia_e2e             # Playwright (reset on every server boot)

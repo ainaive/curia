@@ -92,14 +92,23 @@ The `requirement` row holds:
 - **Text enums.** Enum-like columns are plain `text`, typed in TypeScript with the unions from
   `src/domain/model.ts`. Adding a status is a code change, not an `ALTER TYPE` migration
   ([ADR 0004](../adr/0004-postgres-drizzle-text-enums.md)).
-- **Keys.** Primary keys are text UUIDs from `crypto.randomUUID()`. Demo data uses `demo-…` ids
-  so that clearing it can never touch real rows.
+- **Keys.** Primary keys are text UUIDs from `crypto.randomUUID()`. Demo teams, people and
+  releases use `demo-…` ids. Demo requirements have ordinary ids, because they are created by the
+  real services; clearing finds them by demo team or submitter.
 - **Time.** Every timestamp is `timestamptz`, so values written by better-auth (JS `Date`) and
   by Postgres defaults agree. Business dates (`expected_date`, `release_date`,
   `deferred_until`) are `date` columns read as ISO strings.
-- **Deleting.** References to users are `ON DELETE SET NULL`. A requirement's children cascade
-  when the requirement is deleted, but in practice only the demo-data clear deletes
-  requirements.
+- **Deleting.** Nothing in the app deletes a user except the demo-data clear. If you delete one
+  by hand:
+  - `requirement.submitter_id` has no `ON DELETE` rule, so a user who submitted requirements
+    can't be deleted until those requirements are;
+  - authorship columns (`actor_id`, `decided_by_id`, `author_id`, `uploaded_by_id`,
+    `created_by_id`, `updated_by_id`) are `SET NULL`, so history and comments survive;
+  - their sessions, accounts, team memberships, +1s, watches and notifications cascade.
+
+  A requirement's children cascade when the requirement is deleted. Only the demo-data clear
+  deletes requirements.
+
 - **No soft delete.** Nothing has `deleted_at`. Instead:
   - requirements end in a closed status (`withdrawn`, `duplicate`, …);
   - dev teams are archived;

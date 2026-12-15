@@ -20,8 +20,12 @@ service and a vendor.
   - `kickJobs()` runs up to 10 jobs in `after()`, once the response has been sent;
   - the webhook route and the 立即同步 / 重试 buttons drain too;
   - `/api/cron/tick` drains 50 and is the safety net.
-- Claim jobs with `FOR UPDATE SKIP LOCKED`, so concurrent drains never run the same job. A lock
-  older than 5 minutes counts as a dead worker.
+- Claim jobs with `FOR UPDATE SKIP LOCKED`, so concurrent drains never claim the same job at
+  once. A lock older than 5 minutes counts as a dead worker. There is no heartbeat, so a drain
+  that is still working after 5 minutes (a slow handler, or the tail of a large batch) can have
+  its jobs claimed and run a second time by another drain. Idempotent handlers survive a rerun
+  after a crash, but not always two runs at once: both could create the same issue. On Vercel,
+  functions stop at 300 s, around when the locks go stale.
 - Retry with exponential backoff, from 30 seconds up to 1 hour, for 8 attempts, then mark the
   job `failed`. Optional dedupe keys collapse repeat requests, for example one pending
   `atomgit.sync` per requirement.

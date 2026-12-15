@@ -114,6 +114,11 @@ it:
 2. applies any state changes;
 3. moves the watermark to the time the run started.
 
+The list is a single page of 100 issues. If more than 100 of a repo's Curia issues changed since
+the last run, the rest are not read, but the watermark still moves past them. Later runs won't
+see those changes unless the issue changes again; until then, only a webhook or 立即同步 (which
+reads each of the requirement's issues by number) picks them up.
+
 The tick then re-queues `atomgit.sync` for requirements that still have `pending` allocations.
 Both steps need `ATOMGIT_BOT_TOKEN`; without it, they are skipped.
 
@@ -144,8 +149,10 @@ pointing at that URL. The hook subscribes to issue events only.
 - Every AtomGit call runs inside a job. A failure (including a 429 from the documented limit of
   400 requests a minute) marks the job for a retry with backoff; see
   [background-jobs.md](background-jobs.md).
-- `AtomgitClient` throws straight away when `ATOMGIT_BOT_TOKEN` is empty, so sync jobs fail and
-  retry until it is configured.
+- `AtomgitClient` throws straight away when `ATOMGIT_BOT_TOKEN` is empty, so AtomGit jobs fail
+  and retry, and after 8 attempts they stay `failed`. Once the token is set, press 重试失败任务并立即执行
+  on 系统设置. The cron re-queues `atomgit.sync` for requirements still missing issues, but
+  nothing re-queues a failed `atomgit.release` or `delivery.check`.
 - Tests run the real sync against the fake server in-process (`src/integrations/atomgit/sync.test.ts`).
   They cover idempotency even when a created issue's number was never saved.
 
@@ -153,6 +160,10 @@ pointing at that URL. The hook subscribes to issue events only.
 
 These are tracked as follow-ups:
 
-- `listIssues` and `listMilestones` read only the first page (100 items).
+- `listIssues` and `listMilestones` read only the first page (100 items), and reconcile advances
+  its watermark regardless (see [Reconcile](#reconcile-cron)).
+- Reopening a delivered requirement changes nothing on AtomGit and enqueues nothing. While its
+  issues stay closed, the next `syncRequirement` (立即同步, or any change that re-syncs it)
+  delivers it again.
 - The parent issue is never closed or reconciled.
 - A team that is dropped and then re-added keeps its closed issue; sync never reopens it.

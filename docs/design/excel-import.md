@@ -80,7 +80,9 @@ when any duplicate is unresolved, or when no rows are valid. In one transaction 
   the liaison's row-by-row look, and bulk confirm makes that cheap
   ([ADR 0018](../adr/0018-confirmation-bypass.md));
 - writes an `import` history event and adds the submitter and the importer as watchers;
-- appends merged rows to the surviving row's description;
+- appends merged rows to the surviving row's description. Only an imported row takes them: if
+  the row they were merged into still has an error or was skipped, they are dropped with it, and
+  nothing stops the commit (a tracked follow-up);
 - for rows resolved as +1, adds a `plus_one` and a comment on the existing requirement;
 - notifies each affected team's liaisons once, excluding the importer;
 - marks the job `done` with `{ imported, skipped, plusOnes }`.
