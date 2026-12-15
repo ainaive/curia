@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { hashTarget } from "@/lib/manual/chapters";
 
 /**
  * (app)/loading.tsx puts pages behind a Suspense boundary, so on a direct
@@ -9,7 +10,7 @@ import { useEffect } from "react";
  */
 export function ScrollToHash() {
   useEffect(() => {
-    const id = decodeURIComponent(window.location.hash.slice(1));
+    const id = hashTarget(window.location.hash);
     if (id) document.getElementById(id)?.scrollIntoView();
   }, []);
   return null;

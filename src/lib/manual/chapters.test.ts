@@ -6,6 +6,7 @@ import {
   createSlugger,
   extractHeadings,
   findChapter,
+  hashTarget,
   manualHref,
   MANUAL_CHAPTERS,
   parseChapterLink,
@@ -127,6 +128,14 @@ describe("slugs and links", () => {
     expect(rewriteManualHref("#建议优先级")).toBe("#建议优先级");
     expect(rewriteManualHref("https://example.com/a.md")).toBe("https://example.com/a.md");
     expect(rewriteManualHref("../operations.md")).toBe("../operations.md");
+  });
+
+  test("hashTarget decodes a fragment and ignores malformed ones", () => {
+    expect(hashTarget("#%E9%9C%80%E6%B1%82%E5%88%97%E8%A1%A8")).toBe("需求列表");
+    expect(hashTarget("#谁可以编辑")).toBe("谁可以编辑");
+    expect(hashTarget("#%")).toBeNull();
+    expect(hashTarget("#")).toBeNull();
+    expect(hashTarget("")).toBeNull();
   });
 
   test("manualHref builds chapter paths", () => {

@@ -48,6 +48,18 @@ export function manualHref(target: ManualSlug | ManualTarget): string {
   return `/help${slug ? `/${slug}` : ""}${anchor ? `#${anchor}` : ""}`;
 }
 
+/**
+ * The heading id a `location.hash` points at, or null when there is none or
+ * it is malformed (`#%` makes decodeURIComponent throw).
+ */
+export function hashTarget(hash: string): string | null {
+  try {
+    return decodeURIComponent(hash.replace(/^#/, "")) || null;
+  } catch {
+    return null;
+  }
+}
+
 const CHAPTER_LINK = /^(?:\.\/)?([a-z0-9-]+|README)\.md(#.*)?$/;
 
 /**
