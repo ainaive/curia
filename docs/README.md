@@ -13,6 +13,8 @@ it in the app.
 | [design/auth-and-permissions.md](design/auth-and-permissions.md) | Sign-in, the org gate, roles and where permissions are checked              |
 | [design/excel-import.md](design/excel-import.md)                 | The four-step import wizard                                                 |
 | [atomgit-api-notes.md](atomgit-api-notes.md)                     | What the GitCode v5 API does, what Curia assumes, what the spike verified   |
+| [operations.md](operations.md)                                   | Deploying, configuring, monitoring and troubleshooting production           |
+| [development.md](development.md)                                 | Local setup, the test layers, conventions and recipes for common changes    |
 | [adr/](adr/README.md)                                            | Why things are the way they are: one record per decision                    |
 
 The UI design canvas (9 artboards, Chinese UI) is at
@@ -24,4 +26,4 @@ The UI design canvas (9 artboards, Chinese UI) is at
 | ----------------------------------------------------- | ------------------------------------------------------------------- |
 | How a subsystem behaves                               | Its note under `design/`                                            |
 | The architecture, or a choice that is hard to reverse | Add an ADR under `adr/`; supersede an old one instead of editing it |
-| An environment variable                               | `.env.example`                                                      |
+| An environment variable                               | `.env.example` and the table in `operations.md`                     |
