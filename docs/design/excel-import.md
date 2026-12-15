@@ -1,0 +1,100 @@
+# Excel import
+
+Teams already collect requirements in spreadsheets, so the MVP can import them. The wizard has
+the four steps from the design: 上传文件 → 字段映射 → 预览与校验 → 确认导入. Its whole state lives
+in one `import_job` row, so a refresh or a second visit loses nothing.
+
+| Layer      | File                                         | Owns                                                                                                              |
+| ---------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Pure rules | `src/domain/import.ts`                       | Header auto-mapping, value vocabularies, date parsing, row validation, duplicate checks                           |
+| Service    | `src/server/import.ts`                       | Parsing the workbook, permissions, persisting the wizard state, the commit transaction                            |
+| Workbooks  | `src/server/excel.ts`                        | The template, the error report and the list export (exceljs, kept out of the bundle via `serverExternalPackages`) |
+| UI         | `src/app/(app)/import/`                      | The upload form and the wizard page                                                                               |
+| Routes     | `src/app/api/import/…`, `src/app/api/export` | Upload, template, error report, list export                                                                       |
+
+Only liaisons (for their liaison teams) and admins (for every team) can import. `/import` 404s
+for everyone else, and every service call re-checks that the job belongs to its creator or the
+caller is an admin.
+
+## Steps
+
+```mermaid
+stateDiagram-v2
+  [*] --> mapping: upload (POST /api/import/upload)
+  mapping --> review: save mapping
+  review --> review: fix a row · resolve a duplicate · re-apply the mapping
+  review --> done: commit
+  done --> [*]
+```
+
+### 1 · Upload
+
+The file goes as multipart to `/api/import/upload`; it is not uploaded to Blob. Limits:
+
+- **Size:** 4 MB, which stays inside Vercel's 4.5 MB body limit.
+- **Shape:** the first sheet that has a header row and at least one data row is used, up to 30
+  columns and 1000 rows.
+- **Format:** dates are converted to ISO, and a file that isn't `.xlsx` is rejected with a
+  readable error.
+
+`createImportJob` checks the user's rights for the chosen team, then auto-maps the columns: the
+team's saved `mapping_template` first, then header synonyms (需求名称 → 标题, 期望上线时间 →
+期望交付日期, …).
+
+### 2 · Field mapping
+
+The user maps each column to a Curia field, or to 不导入. The rules:
+
+- `title` must be mapped;
+- each field can come from only one column;
+- cell values the vocabularies don't recognise (支付组, 部分, …) get a value-mapping step.
+
+The 保存为本团队映射模板 checkbox (on by default) upserts the team's template, keyed by header
+text so that reordered columns still match.
+
+### 3 · Preview and validation
+
+`validateRows()` checks every row and gives it one outcome: `ok`, `error`, `duplicate` or `skip`.
+
+| Check                                | Rule                                                                                                                             |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| Required fields                      | `title` (at most 60 characters) and `expectedDate`                                                                               |
+| Defaults for blank cells             | value 3, impact 本团队, urgency 中, type 新功能                                                                                  |
+| Dates                                | `2027-02-28`, `2027/2/28`, `2027.2.28`, `2027年2月28日`, Excel serials, US `2/28/2027`; not `下季度`                             |
+| Team                                 | An alias the importer may import for                                                                                             |
+| Submitter                            | Matched to a user by name or login. If there is no match, the importer becomes the submitter and the text goes to `on_behalf_of` |
+| Duplicate of an existing requirement | Similarity ≥ 0.5 ([requirement-workflow.md](requirement-workflow.md#duplicate-detection))                                        |
+| Duplicate within the file            | Title similarity ≥ 0.8 with an earlier row                                                                                       |
+
+Rows can be fixed inline (a per-field override), skipped, turned into a +1 on the existing
+requirement, kept anyway, or merged with their in-file twin. Every resolution can be undone.
+`/api/import/[id]/errors` downloads an error report of the rows that still have problems.
+
+### 4 · Commit
+
+`commitImport()` re-validates from the stored rows. It refuses when the job is already done,
+when any duplicate is unresolved, or when no rows are valid. In one transaction it then:
+
+- creates each valid row as a requirement in **`submitted`** (待接口人确认) with its suggested
+  score, even when a liaison imports. A spreadsheet collected from many people still deserves
+  the liaison's row-by-row look, and bulk confirm makes that cheap
+  ([ADR 0018](../adr/0018-confirmation-bypass.md));
+- writes an `import` history event and adds the submitter and the importer as watchers;
+- appends merged rows to the surviving row's description;
+- for rows resolved as +1, adds a `plus_one` and a comment on the existing requirement;
+- notifies each affected team's liaisons once, excluding the importer;
+- marks the job `done` with `{ imported, skipped, plusOnes }`.
+
+## Template and export
+
+- **The template**, at `/api/import/template`, has dropdown validations on rows 2–500 and a
+  "说明" sheet explaining every field and its default.
+- **The list export**, at `/api/export`, applies the same URL filters as 需求列表 across all
+  pages, up to 5000 rows.
+
+## Tests
+
+- `src/domain/import.test.ts` covers mapping, parsing and validation.
+- `src/server/import.test.ts` covers the service against real Postgres.
+- `e2e/full-loop.spec.ts` imports the sample workbook built by `test/sample-import.ts`. The run exercises value
+  mapping, an inline date fix, a skip, a merge and a +1, and lands 7 rows for confirmation.
