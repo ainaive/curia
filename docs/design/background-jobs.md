@@ -44,24 +44,29 @@ new payload and `run_after = now()`:
   run ends, whether it succeeded or failed, the job goes back to `pending` with attempts reset
   to 0 and runs once more.
 
-**Claiming.** `drainJobs(limit)` claims jobs with a single `UPDATE … WHERE id IN (SELECT … FOR
-UPDATE SKIP LOCKED)`. It picks due `pending` jobs, plus `running` jobs whose lock is more than
-5 minutes old (a worker that died). Concurrent drains, say `after()` and the cron at the same
-moment, therefore never claim the same job at once. Claimed jobs run one at a time, outside any
-transaction.
+**Claiming.** `drainJobs(limit, { budgetMs })` claims one job at a time with
+`UPDATE … WHERE id IN (SELECT … LIMIT 1 FOR UPDATE SKIP LOCKED)`, runs it outside any
+transaction, then claims the next. It picks the oldest due `pending` job, or a `running` job
+whose lock is more than 5 minutes old (a worker that died). Concurrent drains, say `after()` and
+the cron at the same moment, therefore never claim the same job at once. A drain stops claiming
+after `limit` jobs or once `budgetMs` has passed (60 s by default; the cron passes what is left
+of its first 240 s), so the platform doesn't stop the function in the middle of a job.
+
+A job that was enqueued again while it ran (`rerun`) is claimed again by the same drain straight
+away, up to 3 times. Those reruns don't count towards `limit`.
 
 Every job time (`run_after`, `locked_at`, backoff) is read and written with the database's
 `now()`, never the app server's clock. Postgres keeps microseconds and JavaScript milliseconds,
 so comparing the two missed a job enqueued a moment earlier, and any clock skew between the
 function and Neon would do the same.
 
-`SKIP LOCKED` only protects the claim. `locked_at` is set once, when the batch is claimed, and
-nothing refreshes it. If a handler runs past 5 minutes, or a job waits that long behind the
-others in its batch, a second drain can claim it while the first is still working, and both run
-it. Handlers are written to survive a rerun after a crash, not two runs at the same moment: both
-could create the same AtomGit issue, or send the same email twice. On Vercel the tick's
-`maxDuration` is 300 s, so a drain is usually stopped around the time its locks go stale. A
-long-running server, such as the standalone build, has no such limit.
+`SKIP LOCKED` only protects the claim, and nothing refreshes `locked_at` while a handler runs.
+Because a lock starts when its job starts, a second drain can take a job over only if that one
+handler runs for more than 5 minutes. AtomGit requests time out after 30 s, so that takes many
+slow calls in a row. If it does happen, both runs work at once, and handlers are written to
+survive a rerun after a crash, not two simultaneous runs: both could create the same AtomGit
+issue. The claim's attempt number fences the result: the run that lost its lock can't overwrite
+the outcome of the run that took over.
 
 **Retries.** A handler that throws sends its job back to `pending` with
 `run_after = now + min(1 h, 30 s × 2^(attempts − 1))`: 30 s, 1 min, 2 min, … up to 1 hour.

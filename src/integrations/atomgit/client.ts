@@ -47,6 +47,11 @@ type Query = Record<string, string | number | undefined | null>;
 const PER_PAGE = 100;
 /** A list longer than this is treated as an error, not read to the end. */
 const MAX_PAGES = 50;
+/**
+ * Per request. A hung call would otherwise hold its job past the 5-minute
+ * stale lock, and another drain would start the same job alongside it.
+ */
+const REQUEST_TIMEOUT_MS = 30_000;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function toIssue(raw: any): Issue {
@@ -83,6 +88,7 @@ export class AtomgitClient {
     private readonly apiUrl: string,
     private readonly token: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly timeoutMs = REQUEST_TIMEOUT_MS,
   ) {
     if (!token) throw new Error("ATOMGIT_BOT_TOKEN 未配置，无法同步 AtomGit");
   }
@@ -104,6 +110,7 @@ export class AtomgitClient {
         ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
       },
       cache: "no-store",
+      signal: AbortSignal.timeout(this.timeoutMs),
     };
     if (form) {
       const body = new URLSearchParams();

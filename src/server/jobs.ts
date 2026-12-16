@@ -4,7 +4,7 @@
  * the response via `after()`, and retried by the cron tick with exponential
  * backoff. Handlers must be idempotent: a job can run more than once.
  */
-import { and, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { and, eq, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import { db, type Executor } from "@/db";
 import { job } from "@/db/schema";
 
@@ -52,14 +52,27 @@ function backoffMs(attempts: number): number {
 /** `now()` plus `ms`, on the database's clock. */
 const dbNowPlus = (ms: number) => sql`now() + make_interval(secs => ${ms / 1000}::float8)`;
 
+type JobRow = typeof job.$inferSelect;
+
 /**
- * Claims and runs up to `limit` ready jobs. Returns how many succeeded/failed.
- * Every time here is the database's: `run_after` is written with its `now()`,
- * and comparing it with the app's clock misses jobs that are already due.
+ * Pending and past `run_after`, or running with a lock older than
+ * STALE_LOCK_MS (its worker died). Every time here is the database's:
+ * `run_after` is written with its `now()`, and comparing it with the app's
+ * clock misses jobs that are already due.
  */
-export async function drainJobs(limit = 20): Promise<{ done: number; failed: number }> {
-  // Claim atomically: concurrent drains (after() + cron) never run the same job.
-  const claimed = await db
+const isDue = () =>
+  or(
+    and(eq(job.status, "pending"), lte(job.runAfter, sql`now()`)),
+    and(eq(job.status, "running"), lte(job.lockedAt, dbNowPlus(-STALE_LOCK_MS))),
+  );
+
+/**
+ * Claims the oldest due job matching `where`. The claim is atomic, so
+ * concurrent drains (after() + cron) never get the same job. One job at a
+ * time, so its lock starts when it runs, not when a batch was claimed.
+ */
+async function claimOne(where?: SQL): Promise<JobRow | null> {
+  const [claimed] = await db
     .update(job)
     .set({ status: "running", lockedAt: sql`now()`, attempts: sql`${job.attempts} + 1` })
     .where(
@@ -68,55 +81,90 @@ export async function drainJobs(limit = 20): Promise<{ done: number; failed: num
         db
           .select({ id: job.id })
           .from(job)
-          .where(
-            or(
-              and(eq(job.status, "pending"), lte(job.runAfter, sql`now()`)),
-              and(eq(job.status, "running"), lte(job.lockedAt, dbNowPlus(-STALE_LOCK_MS))),
-            ),
-          )
+          .where(and(isDue(), where))
           .orderBy(job.runAfter)
-          .limit(limit)
+          .limit(1)
           .for("update", { skipLocked: true }),
       ),
     )
     .returning();
+  return claimed ?? null;
+}
 
-  let done = 0;
-  let failed = 0;
-  for (const j of claimed) {
-    const handler = handlers.get(j.kind);
-    try {
-      if (!handler) throw new Error(`No handler registered for job kind "${j.kind}"`);
-      await handler(j.payload);
-      await db
-        .update(job)
-        .set({
-          status: sql`case when ${job.rerun} then 'pending' else 'done' end`,
-          attempts: sql`case when ${job.rerun} then 0 else ${job.attempts} end`,
-          rerun: false,
-          lockedAt: null,
-          lastError: null,
-        })
-        .where(eq(job.id, j.id));
-      done++;
-    } catch (error) {
-      failed++;
-      const message = error instanceof Error ? error.message : String(error);
-      const giveUp = j.attempts >= MAX_ATTEMPTS;
-      await db
-        .update(job)
-        .set({
-          // A request that arrived during the run gets fresh attempts.
-          status: giveUp ? sql`case when ${job.rerun} then 'pending' else 'failed' end` : "pending",
-          attempts: sql`case when ${job.rerun} then 0 else ${job.attempts} end`,
-          rerun: false,
-          lockedAt: null,
-          lastError: message.slice(0, 2000),
-          runAfter: dbNowPlus(backoffMs(j.attempts)),
-        })
-        .where(eq(job.id, j.id));
-      console.error(`[jobs] ${j.kind} ${j.id} attempt ${j.attempts} failed: ${message}`);
-    }
+/**
+ * Runs a claimed job and records the outcome. The claim's attempt number
+ * fences the write: if the lock went stale and another drain reclaimed the
+ * job, this run's late result is dropped. `again` means it was enqueued
+ * again while it ran and is pending once more.
+ */
+async function execute(j: JobRow): Promise<{ ok: boolean; again: boolean }> {
+  const mine = and(eq(job.id, j.id), eq(job.status, "running"), eq(job.attempts, j.attempts));
+  const handler = handlers.get(j.kind);
+  try {
+    if (!handler) throw new Error(`No handler registered for job kind "${j.kind}"`);
+    await handler(j.payload);
+    const [after] = await db
+      .update(job)
+      .set({
+        status: sql`case when ${job.rerun} then 'pending' else 'done' end`,
+        attempts: sql`case when ${job.rerun} then 0 else ${job.attempts} end`,
+        rerun: false,
+        lockedAt: null,
+        lastError: null,
+      })
+      .where(mine)
+      .returning({ status: job.status });
+    return { ok: true, again: after?.status === "pending" };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const giveUp = j.attempts >= MAX_ATTEMPTS;
+    await db
+      .update(job)
+      .set({
+        // A request that arrived during the run gets fresh attempts.
+        status: giveUp ? sql`case when ${job.rerun} then 'pending' else 'failed' end` : "pending",
+        attempts: sql`case when ${job.rerun} then 0 else ${job.attempts} end`,
+        rerun: false,
+        lockedAt: null,
+        lastError: message.slice(0, 2000),
+        runAfter: dbNowPlus(backoffMs(j.attempts)),
+      })
+      .where(mine);
+    console.error(`[jobs] ${j.kind} ${j.id} attempt ${j.attempts} failed: ${message}`);
+    return { ok: false, again: false };
   }
-  return { done, failed };
+}
+
+/** How many times one drain reruns a job that keeps being re-enqueued while it runs. */
+const MAX_RERUNS = 3;
+
+/** Runs a claimed job, then again while it was re-enqueued during the run. */
+async function runClaimed(first: JobRow, tally: { done: number; failed: number }) {
+  let j: JobRow | null = first;
+  for (let n = 0; j; n++) {
+    const { ok, again } = await execute(j);
+    if (ok) tally.done++;
+    else tally.failed++;
+    j = again && n < MAX_RERUNS ? await claimOne(eq(job.id, j.id)) : null;
+  }
+}
+
+/**
+ * Claims and runs up to `limit` ready jobs, oldest first, one at a time.
+ * It stops claiming after `budgetMs`, so a drain ends before the platform
+ * cuts the function off mid-job. Returns how many runs succeeded/failed.
+ */
+export async function drainJobs(
+  limit = 20,
+  { budgetMs = 60_000 }: { budgetMs?: number } = {},
+): Promise<{ done: number; failed: number }> {
+  // Only measures elapsed time, so the app's clock is fine here.
+  const deadline = Date.now() + budgetMs;
+  const tally = { done: 0, failed: 0 };
+  for (let n = 0; n < limit && Date.now() < deadline; n++) {
+    const j = await claimOne();
+    if (!j) break;
+    await runClaimed(j, tally);
+  }
+  return tally;
 }

@@ -10,6 +10,8 @@ import { today } from "@/server/queries";
 import { transitionRequirement } from "@/server/requirements";
 
 export const maxDuration = 300;
+/** Stop starting jobs this long after the tick began, leaving room to finish the last one. */
+const DRAIN_UNTIL_MS = 240_000;
 
 /**
  * Periodic housekeeping, called by Vercel Cron (or any external scheduler)
@@ -23,6 +25,7 @@ export async function GET(request: Request) {
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
+  const startedAt = Date.now();
 
   const due = await db
     .select({ id: requirement.id })
@@ -59,6 +62,8 @@ export async function GET(request: Request) {
     }
   }
 
-  const jobs = await drainJobs(50);
+  const jobs = await drainJobs(50, {
+    budgetMs: Math.max(0, DRAIN_UNTIL_MS - (Date.now() - startedAt)),
+  });
   return NextResponse.json({ resumed, reconciled, jobs });
 }

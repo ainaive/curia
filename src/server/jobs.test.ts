@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { job } from "@/db/schema";
 import { resetData } from "../../test/fixtures";
@@ -60,17 +60,15 @@ function heldHandler(kind: string, fail = false) {
 }
 
 describe("enqueueJob while the job is running", () => {
-  test("runs it again afterwards, with the newer payload", async () => {
+  test("runs it again in the same drain, with the newer payload", async () => {
     const h = heldHandler("test.rerun");
     await enqueueJob(db, "test.rerun", { v: 1 }, "k1");
-    const drain = drainJobs(5);
+    const drain = drainJobs(1);
     await h.firstStarted;
     await enqueueJob(db, "test.rerun", { v: 2 }, "k1");
     h.release();
-    await drain;
+    expect(await drain).toEqual({ done: 2, failed: 0 });
 
-    expect((await row("k1")).status).toBe("pending");
-    await drainJobs(5);
     expect(h.runs).toEqual([{ v: 1 }, { v: 2 }]);
     const after = await row("k1");
     expect(after.status).toBe("done");
@@ -98,5 +96,49 @@ describe("enqueueJob while the job is running", () => {
     await enqueueJob(db, "test.once", {}, "k3");
     await drainJobs(5);
     expect((await row("k3")).status).toBe("done");
+  });
+});
+
+describe("claiming", () => {
+  test("claims one job at a time, so a lock starts when its job does", async () => {
+    const h = heldHandler("test.first");
+    registerJobHandler("test.second", async () => {});
+    await enqueueJob(db, "test.first", {}, "first");
+    await db.update(job).set({ runAfter: sql`now() - interval '1 minute'` });
+    await enqueueJob(db, "test.second", {}, "second");
+    const drain = drainJobs(5);
+    await h.firstStarted;
+    expect((await row("second")).status).toBe("pending");
+    h.release();
+    await drain;
+    expect((await row("second")).status).toBe("done");
+  });
+
+  test("stops claiming once its time budget is spent", async () => {
+    let runs = 0;
+    registerJobHandler("test.slow", async () => {
+      runs++;
+      await Bun.sleep(30);
+    });
+    for (const k of ["s1", "s2", "s3"]) await enqueueJob(db, "test.slow", {}, k);
+    await drainJobs(10, { budgetMs: 10 });
+    expect(runs).toBe(1);
+    expect((await db.select().from(job).where(eq(job.status, "pending"))).length).toBe(2);
+  });
+
+  test("a run whose lock went stale can't overwrite the run that reclaimed it", async () => {
+    const h = heldHandler("test.overlap", true);
+    await enqueueJob(db, "test.overlap", {}, "overlap");
+    const slow = drainJobs(1);
+    await h.firstStarted;
+    // The first run outlives its lock, and a second drain takes the job over.
+    await db.update(job).set({ lockedAt: sql`now() - interval '6 minutes'` });
+    expect(await drainJobs(1)).toEqual({ done: 1, failed: 0 });
+    h.release();
+    await slow;
+
+    const after = await row("overlap");
+    expect(after.status).toBe("done");
+    expect(after.lastError).toBeNull();
   });
 });
