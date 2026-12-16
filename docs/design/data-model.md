@@ -80,12 +80,12 @@ The `requirement` row holds:
 
 ### Import, jobs and notifications
 
-| Table              | Purpose                                                                                                                                                              |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `import_job`       | Excel wizard state: `header`, `mapping` and `rows` as jsonb; `status` is `mapping`, `review` or `done`; `result` holds the counts. A refresh loses nothing           |
-| `mapping_template` | One saved column and value mapping per team, keyed by header text so it survives reordered columns                                                                   |
-| `job`              | The outbox: `kind`, `payload`, unique `dedupe_key`, `status` (`pending`, `running`, `done` or `failed`), `attempts`, `rerun`, `run_after`, `locked_at`, `last_error` |
-| `notification`     | In-app notifications: `kind`, `title`, `body`, `read_at`. Indexed on `(user_id, read_at)` for the unread badge                                                       |
+| Table              | Purpose                                                                                                                                                                             |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `import_job`       | Excel wizard state: `header`, `mapping` and `rows` as jsonb; `status` is `mapping`, `review` or `done`; `result` holds the counts. A refresh loses nothing                          |
+| `mapping_template` | One saved column and value mapping per team, keyed by header text so it survives reordered columns                                                                                  |
+| `job`              | The outbox: `kind`, `payload`, unique `dedupe_key`, `status` (`pending`, `running`, `done` or `failed`), `attempts`, `rerun`, `run_after`, `locked_at`, `claim_token`, `last_error` |
+| `notification`     | In-app notifications: `kind`, `title`, `body`, `read_at`. Indexed on `(user_id, read_at)` for the unread badge                                                                      |
 
 ## Conventions
 

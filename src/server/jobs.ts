@@ -74,7 +74,12 @@ const isDue = () =>
 async function claimOne(where?: SQL): Promise<JobRow | null> {
   const [claimed] = await db
     .update(job)
-    .set({ status: "running", lockedAt: sql`now()`, attempts: sql`${job.attempts} + 1` })
+    .set({
+      status: "running",
+      lockedAt: sql`now()`,
+      claimToken: sql`gen_random_uuid()::text`,
+      attempts: sql`${job.attempts} + 1`,
+    })
     .where(
       inArray(
         job.id,
@@ -92,13 +97,15 @@ async function claimOne(where?: SQL): Promise<JobRow | null> {
 }
 
 /**
- * Runs a claimed job and records the outcome. The claim's attempt number
- * fences the write: if the lock went stale and another drain reclaimed the
- * job, this run's late result is dropped. `again` means it was enqueued
- * again while it ran and is pending once more.
+ * Runs a claimed job and records the outcome. The claim token fences the
+ * write: if the lock went stale and another drain took the job over, this
+ * run's late result is dropped ("lost") and counts as neither outcome.
+ * `again` means it was enqueued again while it ran and is pending once more.
  */
-async function execute(j: JobRow): Promise<{ ok: boolean; again: boolean }> {
-  const mine = and(eq(job.id, j.id), eq(job.status, "running"), eq(job.attempts, j.attempts));
+async function execute(
+  j: JobRow,
+): Promise<{ outcome: "done" | "failed" | "lost"; again: boolean }> {
+  const mine = and(eq(job.id, j.id), eq(job.claimToken, j.claimToken!));
   const handler = handlers.get(j.kind);
   try {
     if (!handler) throw new Error(`No handler registered for job kind "${j.kind}"`);
@@ -110,15 +117,17 @@ async function execute(j: JobRow): Promise<{ ok: boolean; again: boolean }> {
         attempts: sql`case when ${job.rerun} then 0 else ${job.attempts} end`,
         rerun: false,
         lockedAt: null,
+        claimToken: null,
         lastError: null,
       })
       .where(mine)
       .returning({ status: job.status });
-    return { ok: true, again: after?.status === "pending" };
+    if (!after) return { outcome: "lost", again: false };
+    return { outcome: "done", again: after.status === "pending" };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const giveUp = j.attempts >= MAX_ATTEMPTS;
-    await db
+    const [after] = await db
       .update(job)
       .set({
         // A request that arrived during the run gets fresh attempts.
@@ -126,12 +135,14 @@ async function execute(j: JobRow): Promise<{ ok: boolean; again: boolean }> {
         attempts: sql`case when ${job.rerun} then 0 else ${job.attempts} end`,
         rerun: false,
         lockedAt: null,
+        claimToken: null,
         lastError: message.slice(0, 2000),
         runAfter: dbNowPlus(backoffMs(j.attempts)),
       })
-      .where(mine);
+      .where(mine)
+      .returning({ id: job.id });
     console.error(`[jobs] ${j.kind} ${j.id} attempt ${j.attempts} failed: ${message}`);
-    return { ok: false, again: false };
+    return { outcome: after ? "failed" : "lost", again: false };
   }
 }
 
@@ -142,9 +153,8 @@ const MAX_RERUNS = 3;
 async function runClaimed(first: JobRow, tally: { done: number; failed: number }) {
   let j: JobRow | null = first;
   for (let n = 0; j; n++) {
-    const { ok, again } = await execute(j);
-    if (ok) tally.done++;
-    else tally.failed++;
+    const { outcome, again } = await execute(j);
+    if (outcome !== "lost") tally[outcome]++;
     j = again && n < MAX_RERUNS ? await claimOne(eq(job.id, j.id)) : null;
   }
 }

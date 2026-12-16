@@ -65,8 +65,9 @@ Because a lock starts when its job starts, a second drain can take a job over on
 handler runs for more than 5 minutes. AtomGit requests time out after 30 s, so that takes many
 slow calls in a row. If it does happen, both runs work at once, and handlers are written to
 survive a rerun after a crash, not two simultaneous runs: both could create the same AtomGit
-issue. The claim's attempt number fences the result: the run that lost its lock can't overwrite
-the outcome of the run that took over.
+issue. Every claim gets a fresh `claim_token`, and a run records its outcome only while the row still
+holds its token. The run that lost its lock therefore can't overwrite the outcome of the run that
+took over, and its late result counts as neither done nor failed.
 
 **Retries.** A handler that throws sends its job back to `pending` with
 `run_after = now + min(1 h, 30 s × 2^(attempts − 1))`: 30 s, 1 min, 2 min, … up to 1 hour.

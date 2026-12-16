@@ -59,6 +59,26 @@ function heldHandler(kind: string, fail = false) {
   return { runs, firstStarted, release };
 }
 
+/** A handler whose nth run (from 0) starts, then waits for `release(n)`. */
+function gatedHandler(kind: string, failRun?: number) {
+  const started: (() => void)[] = [];
+  const opened: (() => void)[] = [];
+  const starts: Promise<void>[] = [];
+  const gates: Promise<void>[] = [];
+  for (let i = 0; i < 6; i++) {
+    starts.push(new Promise((r) => started.push(r)));
+    gates.push(new Promise((r) => opened.push(r)));
+  }
+  let n = 0;
+  registerJobHandler(kind, async () => {
+    const i = n++;
+    started[i]();
+    await gates[i];
+    if (i === failRun) throw new Error(`run ${i} failed`);
+  });
+  return { started: (i: number) => starts[i], release: (i: number) => opened[i]() };
+}
+
 describe("enqueueJob while the job is running", () => {
   test("runs it again in the same drain, with the newer payload", async () => {
     const h = heldHandler("test.rerun");
@@ -177,5 +197,34 @@ describe("runJobNow", () => {
     h.release();
     await drain;
     expect(h.runs).toEqual([{ v: 1 }, { v: 2 }]);
+  });
+});
+
+describe("fencing", () => {
+  test("a run that lost its lock can't touch a later claim, even after attempts reset", async () => {
+    const h = gatedHandler("test.fence", 0);
+    await enqueueJob(db, "test.fence", {}, "fence");
+    const a = drainJobs(1);
+    await h.started(0);
+    // Run 0 outlives its lock; run 1 takes the job over.
+    await db.update(job).set({ lockedAt: sql`now() - interval '6 minutes'` });
+    const b = drainJobs(1);
+    await h.started(1);
+    // A new request during run 1 resets attempts when it ends, and run 2 starts.
+    await enqueueJob(db, "test.fence", {}, "fence");
+    h.release(1);
+    await h.started(2);
+    expect((await row("fence")).attempts).toBe(1);
+
+    h.release(0);
+    expect(await a).toEqual({ done: 0, failed: 0 });
+    const during = await row("fence");
+    expect(during.status).toBe("running");
+    expect(during.lockedAt).not.toBeNull();
+    expect(during.lastError).toBeNull();
+
+    h.release(2);
+    await b;
+    expect((await row("fence")).status).toBe("done");
   });
 });

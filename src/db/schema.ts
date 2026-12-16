@@ -373,6 +373,8 @@ export const job = pgTable(
     rerun: boolean("rerun").default(false).notNull(),
     runAfter: timestamp("run_after", { withTimezone: true }).defaultNow().notNull(),
     lockedAt: timestamp("locked_at", { withTimezone: true }),
+    /** Fresh for every claim: only the run holding it may record the outcome. */
+    claimToken: text("claim_token"),
     lastError: text("last_error"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
