@@ -128,6 +128,32 @@ describe("import flow", () => {
     ).toEqual([]);
   });
 
+  test("remapping columns clears merge and +1 decisions, which may now point elsewhere", async () => {
+    const id = await startJob();
+    await updateRow(w.liaison, id, 4, { resolution: "plus_one" });
+    await updateRow(w.liaison, id, 11, { resolution: "merge" });
+    await updateRow(w.liaison, id, 6, { resolution: "skip" });
+    const { job } = await getImportReview(w.liaison, id);
+
+    // Value mappings alone don't move duplicates, so decisions stay.
+    await updateMapping(
+      w.liaison,
+      id,
+      { ...job.mapping, values: { team: { 支付组: w.pay } } },
+      false,
+    );
+    let rows = (await getImportReview(w.liaison, id)).job.rows;
+    expect(rows.filter((r) => r.resolution).map((r) => r.rowNumber)).toEqual([4, 6, 11]);
+
+    // A different column layout can change which rows match.
+    const columns = { ...job.mapping.columns, 1: "title" as const, 0: "description" as const };
+    await updateMapping(w.liaison, id, { ...job.mapping, columns }, false);
+    rows = (await getImportReview(w.liaison, id)).job.rows;
+    expect(rows.filter((r) => r.resolution).map((r) => [r.rowNumber, r.resolution])).toEqual([
+      [6, "skip"],
+    ]);
+  });
+
   test("a saved template is applied to the next upload", async () => {
     const first = await startJob();
     const review = await getImportReview(w.liaison, first);

@@ -197,7 +197,18 @@ export async function updateMapping(
 ) {
   const job = await loadJob(u, id);
   if (job.status === "done") throw new ServiceError("该导入已完成");
-  await db.update(importJob).set({ mapping, status: "review" }).where(eq(importJob.id, id));
+  // A different column layout can change which rows are duplicates of
+  // which, so a saved merge or +1 could silently apply to another row or
+  // requirement. Those rows go back to needing a decision.
+  const remapped = JSON.stringify(mapping.columns) !== JSON.stringify(job.mapping.columns);
+  const rows = remapped
+    ? job.rows.map((r) =>
+        r.resolution === "merge" || r.resolution === "plus_one"
+          ? { ...r, resolution: undefined }
+          : r,
+      )
+    : job.rows;
+  await db.update(importJob).set({ mapping, rows, status: "review" }).where(eq(importJob.id, id));
   if (saveTemplate) {
     const headers: Record<string, ImportField> = {};
     for (const [i, field] of Object.entries(mapping.columns)) {

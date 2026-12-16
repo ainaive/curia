@@ -52,6 +52,10 @@ The user maps each column to a Curia field, or to 不导入. The rules:
 The 保存为本团队映射模板 checkbox (on by default) upserts the team's template, keyed by header
 text so that reordered columns still match.
 
+Coming back to change which column feeds which field clears every row's 合并两行 and +1 decision,
+because the new titles can match different rows or requirements. Skips and 仍然导入 stay, as do
+decisions when only value mappings change.
+
 ### 3 · Preview and validation
 
 `validateRows()` checks every row and gives it one outcome: `ok`, `error`, `duplicate` or `skip`.
