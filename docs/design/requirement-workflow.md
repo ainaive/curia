@@ -43,7 +43,7 @@ stateDiagram-v2
 
 | Status           | Label        | Closed | Notes                                                     |
 | ---------------- | ------------ | ------ | --------------------------------------------------------- |
-| `draft`          | 草稿         |        | Only the author can see it                                |
+| `draft`          | 草稿         |        | Only the author can see it, and comments notify no one    |
 | `submitted`      | 待接口人确认 |        | Waiting for the requesting team's liaison                 |
 | `returned`       | 已退回       |        | The liaison sent it back with a reason                    |
 | `pending_review` | 待评审       |        | In the RAT pool                                           |
@@ -53,7 +53,7 @@ stateDiagram-v2
 | `rejected`       | 已拒绝       | yes    | The submitter may appeal once                             |
 | `scheduled`      | 已排期       |        | In a release, with one allocation per dev team            |
 | `delivered`      | 已交付       | yes    | Set by the system, never by a person                      |
-| `withdrawn`      | 已撤回       | yes    | Withdrawn by the submitter                                |
+| `withdrawn`      | 已撤回       | yes    | Withdrawn by the submitter; private if never submitted    |
 | `duplicate`      | 重复         | yes    | Points at the original via `duplicate_of_id`              |
 
 "Closed" is `CLOSED_STATUSES` in `src/domain/model.ts`. Closed requirements never count as
@@ -214,7 +214,7 @@ the watchers and the team's liaisons.
 | appeal                                        | every `rat_chair`                      | `appeal`             |
 | schedule / reschedule                         | audience; body says how many days late | `scheduled`          |
 | unschedule, deliver, reopen, resume           | audience                               | the action type      |
-| comment                                       | submitter and watchers                 | `comment`            |
+| comment (not while never submitted)           | submitter and watchers                 | `comment`            |
 
 The other events notify nobody: a liaison's own submission, supplement, withdraw, +1 and watch.
 RAT members are not notified when something enters 待评审; they work from the review queue.

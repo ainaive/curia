@@ -548,6 +548,8 @@ export async function addComment(user: ServiceUser, id: string, body: string) {
     const [row] = await tx.select().from(requirement).where(eq(requirement.id, id));
     if (!row) throw new ServiceError("需求不存在");
     await tx.insert(comment).values({ requirementId: id, authorId: user.id, bodyMd: text });
+    // Until it is submitted, only its author can see it, watchers included.
+    if (!row.submittedAt) return;
     await notify(
       tx,
       [row.submitterId, ...(await watcherIds(tx, id))],

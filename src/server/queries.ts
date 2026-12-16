@@ -131,9 +131,12 @@ function tabCondition(tab: ListTab, u: ServiceUser): SQL | undefined {
   }
 }
 
-/** Drafts are private to their author. */
+/**
+ * A requirement that was never submitted (a draft, or a draft its author
+ * withdrew) is private to its author. Every submission sets submitted_at.
+ */
 function visibility(viewerId: string): SQL {
-  return or(ne(requirement.status, "draft"), eq(requirement.submitterId, viewerId))!;
+  return or(isNotNull(requirement.submittedAt), eq(requirement.submitterId, viewerId))!;
 }
 
 function filterConditions(f: ListFilters): SQL[] {
@@ -268,7 +271,7 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
     .leftJoin(release, eq(release.id, requirement.releaseId))
     .where(eq(requirement.seq, seq));
   if (!row) return null;
-  if (row.r.status === "draft" && row.r.submitterId !== viewer.id) return null;
+  if (!row.r.submittedAt && row.r.submitterId !== viewer.id) return null;
   const id = row.r.id;
 
   const actor = alias(user, "actor");
@@ -372,7 +375,7 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
 
 export type RequirementDetail = NonNullable<Awaited<ReturnType<typeof getRequirementByCode>>>;
 
-/** An attachment, or null when its requirement is someone else's draft. */
+/** An attachment, or null when its requirement is someone else's and was never submitted. */
 export async function getAttachment(id: string, viewerId: string) {
   const [row] = await db
     .select({ a: attachment })

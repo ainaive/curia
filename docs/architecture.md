@@ -38,7 +38,7 @@ flowchart LR
 ```
 
 - **Users** sign in with their AtomGit account. There is no other way in. Every signed-in user
-  can read every requirement except other people's drafts.
+  can read every requirement except other people's drafts (including drafts they withdrew).
 - **AtomGit** is GitCode under another host (`atomgit.com`, API at `api.atomgit.com/api/v5`). A
   bot account's token creates and updates issues and milestones and registers webhooks. Every
   AtomGit URL is configurable, so local development and the tests run against an in-memory fake
@@ -165,7 +165,8 @@ See [background-jobs.md](design/background-jobs.md) and [atomgit-sync.md](design
   dates, is the date in Asia/Shanghai (`today()` in `src/server/queries.ts`).
 - **Identifiers.** Rows have UUID text keys. Requirements also have an identity `seq` that
   becomes the public code `CUR-0042`, which is what URLs use.
-- **Visibility.** Everything is visible to every signed-in user, except other people's drafts.
+- **Visibility.** Everything is visible to every signed-in user, except other people's drafts
+  (including withdrawn drafts).
   Admin pages, `/review` (RAT only) and `/import` (liaisons and admins) return 404 to anyone
   else, so they are never advertised.
 - **Rendering.** `cacheComponents` and `partialPrefetching` are on in `next.config.ts`. The

@@ -4,7 +4,8 @@ import { openPrivateBlob } from "@/storage/blob";
 
 /**
  * Streams a private attachment to a signed-in user who can see its
- * requirement: anyone, except for another user's draft.
+ * requirement: anyone, except for another user's requirement that was never
+ * submitted (a draft, or a draft they withdrew).
  */
 export async function GET(request: Request, ctx: RouteContext<"/api/attachments/[id]">) {
   const session = await auth.api.getSession({ headers: request.headers });

@@ -28,6 +28,6 @@ will change often while the product finds its shape.
 - Adding a status or a vocabulary value is a code change, not an `ALTER TYPE` migration. The
   database won't reject an unknown value, so writes must go through typed code.
 - Nothing ties Curia to Neon beyond the connection string.
-- Codes are sequential and guessable. That is fine: every requirement except a draft is
-  visible to every signed-in user anyway, and another user's draft returns 404 whether or not
-  its code is guessed.
+- Codes are sequential and guessable. That is fine: every submitted requirement is visible to
+  every signed-in user anyway, and another user's unsubmitted one (a draft, or a withdrawn
+  draft) returns 404 whether or not its code is guessed.

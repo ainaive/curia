@@ -18,7 +18,7 @@ design documents and screenshots.
   checks that the user may edit the requirement.
 - `/api/attachments/[id]` streams the file, with `private, max-age=300` caching and `nosniff`,
   to any signed-in user who can see the requirement. That is everyone, except for another
-  user's draft (`getAttachment()` in `src/server/queries.ts`).
+  user's requirement that was never submitted (`getAttachment()` in `src/server/queries.ts`).
 - Without `BLOB_READ_WRITE_TOKEN`, attachments are disabled and the UI says so.
 
 ## Consequences
