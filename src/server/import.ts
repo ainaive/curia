@@ -242,7 +242,11 @@ export async function commitImport(u: ServiceUser, id: string) {
   const orphans = orphanedMerges(validated);
   if (orphans.length > 0) {
     const [row, target] = orphans[0];
-    throw new ServiceError(`第 ${row} 行要并入的第 ${target} 行不会导入，请先处理该行或撤销合并`);
+    throw new ServiceError(
+      target
+        ? `第 ${row} 行要并入的第 ${target} 行不会导入，请先处理该行或撤销合并`
+        : `第 ${row} 行已不再与其他行重复，无法合并，请撤销合并`,
+    );
   }
   if (summary.duplicate > 0) throw new ServiceError(`还有 ${summary.duplicate} 条疑似重复需先处理`);
   if (summary.ok === 0) throw new ServiceError("没有可导入的行");

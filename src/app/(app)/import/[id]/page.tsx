@@ -132,8 +132,9 @@ function RowActions({ id, v }: { id: string; v: ValidatedRow }) {
   ) {
     const label = {
       skip: "已跳过",
-      merge:
-        v.outcome === "duplicate"
+      merge: !v.fileDuplicateOf
+        ? "已选择合并，但这一行已不再与其他行重复，请撤销"
+        : v.outcome === "duplicate"
           ? `并入第 ${v.fileDuplicateOf} 行，但该行不会导入，请先处理该行或撤销`
           : `并入第 ${v.fileDuplicateOf} 行`,
       plus_one: `改为为 ${v.duplicate?.code} +1`,

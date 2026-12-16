@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   autoMapColumns,
+  orphanedMerges,
   parseDate,
   parseValue,
   parseVocab,
@@ -170,6 +171,24 @@ describe("validateRows", () => {
     expect(merged({})).toBe("skip");
     expect(merged({ resolution: "skip" })).toBe("duplicate");
     expect(merged({ overrides: { expectedDate: "下季度" } })).toBe("duplicate");
+  });
+
+  test("a merge whose twin is no longer a duplicate needs a decision again", () => {
+    // Merged, then the title column was remapped so the rows no longer match.
+    const v = validateRows(
+      [
+        row(10, ["仓库 README 模板库", "支付中台", "2027-03-31", "2", "本团队", "低", ""]),
+        {
+          ...row(27, ["退款工单关联 MR", "支付中台", "2027-03-31", "2", "本团队", "低", ""]),
+          resolution: "merge" as const,
+        },
+      ],
+      mapping,
+      ctx,
+    );
+    expect(v[1].fileDuplicateOf).toBeNull();
+    expect(v[1].outcome).toBe("duplicate");
+    expect(orphanedMerges(v)).toEqual([[27, null]]);
   });
 
   test("liaisons can't import for other teams", () => {
