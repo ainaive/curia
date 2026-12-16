@@ -197,8 +197,9 @@ export async function drainJobs(
 
 /**
  * Where a job stands after runJobNow: finished, failed with a retry
- * scheduled, failed for good, running in another drain (which reruns it
- * when its run ends), or pending for the next drain.
+ * scheduled, failed for good, running in another drain, or pending for the
+ * next drain. "busy" doesn't mean a second run is coming: that run either
+ * started after the caller's enqueue, or the enqueue set `rerun`.
  */
 export type RunNowResult = "done" | "retrying" | "failed" | "busy" | "queued";
 

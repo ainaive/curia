@@ -237,7 +237,7 @@ describe("runJobNow", () => {
     expect(await runJobNow("nw")).toBe("retrying");
   });
 
-  test("reports busy while another drain runs it, and that drain runs it again", async () => {
+  test("reports busy while another drain runs it, and the queued rerun still runs", async () => {
     const h = heldHandler("test.now-busy");
     await enqueueJob(db, "test.now-busy", { v: 1 }, "nb");
     const drain = drainJobs(1);

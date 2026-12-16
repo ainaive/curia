@@ -50,7 +50,9 @@ transaction, then claims the next. It picks the oldest due `pending` job, or a `
 whose lock is more than 5 minutes old (a worker that died). Concurrent drains, say `after()` and
 the cron at the same moment, therefore never claim the same job at once. A drain stops claiming
 after `limit` jobs or once `budgetMs` has passed (60 s by default; the cron passes what is left
-of its first 240 s), so the platform doesn't stop the function in the middle of a job.
+of its first 240 s). This is a start cutoff, not a completion guarantee: it leaves the last job
+time to finish, but a job that starts just before it and makes several slow AtomGit calls can
+still run into the platform's limit.
 
 A job that was enqueued again while it ran (`rerun`) is claimed again by the same drain straight
 away, up to 3 times and only before the drain's deadline. Those reruns don't count towards
@@ -86,12 +88,12 @@ changes nothing.
 
 ## Who drains the queue
 
-| Caller                                  | Limit | When                                                                                                                                                                                      |
-| --------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kickJobs()` (`src/server/run-jobs.ts`) | 10    | After the response, via `after()`. Called by the requirement, comment, bulk-confirm and release actions, and by the webhook route                                                         |
-| 立即同步 (`syncNowAction`)              | 1     | `runJobNow()` runs that requirement's `atomgit.sync` inline, ahead of the queue, and reports the result. If another drain is running it, the button says so, and that drain runs it again |
-| 重试失败任务并立即执行 on 系统设置      | 50    | Resets every failed job to pending, then drains                                                                                                                                           |
-| `/api/cron/tick`                        | 50    | Daily by default                                                                                                                                                                          |
+| Caller                                  | Limit | When                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kickJobs()` (`src/server/run-jobs.ts`) | 10    | After the response, via `after()`. Called by the requirement, comment, bulk-confirm and release actions, and by the webhook route                                                                                                                                                                                                              |
+| 立即同步 (`syncNowAction`)              | 1     | `runJobNow()` runs that requirement's `atomgit.sync` inline, ahead of the queue, and reports the result. If another drain is running it, the button only says a sync is in progress: that run either started after the request, or the request set `rerun`, which runs when it ends (or at the next drain, past the deadline or the rerun cap) |
+| 重试失败任务并立即执行 on 系统设置      | 50    | Resets every failed job to pending, then drains                                                                                                                                                                                                                                                                                                |
+| `/api/cron/tick`                        | 50    | Daily by default                                                                                                                                                                                                                                                                                                                               |
 
 The Excel import commit and the demo-data generator don't call `kickJobs()`. Their email jobs
 wait for the next drain.

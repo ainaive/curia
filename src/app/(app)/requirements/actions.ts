@@ -261,7 +261,7 @@ export async function addAttachmentAction(input: {
 
 const SYNC_NOW_RESULT: Record<RunNowResult, FormState> = {
   done: { ok: true, message: "已与 AtomGit 同步" },
-  busy: { ok: true, message: "正在同步，完成后会自动再同步一次" },
+  busy: { ok: true, message: "已有同步正在进行，你的改动会包含在内，请稍后刷新查看结果" },
   queued: { ok: true, message: "已加入同步队列，稍后会自动同步" },
   retrying: { ok: false, message: "同步失败，已加入重试队列" },
   failed: { ok: false, message: "同步失败，已停止重试，请管理员在「系统设置」中查看错误" },
