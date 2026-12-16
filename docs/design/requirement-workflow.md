@@ -144,6 +144,7 @@ confirmation: imported rows always land in `submitted`, even when a liaison impo
 `canEditContent()` decides who may edit content and upload attachments:
 
 - Nobody can edit a `withdrawn` or `duplicate` requirement.
+- Only the submitter can edit a `draft`, which nobody else can see.
 - RAT members and admins can edit in any other status.
 - The submitter can edit in `draft`, `submitted`, `returned` and `needs_info`.
 

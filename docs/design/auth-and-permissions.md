@@ -102,27 +102,31 @@ not in the org, so it is refused whenever an org is configured.
    - `assertAdmin` and `assertPlanner` (RAT or admin) guard admin and release changes.
    - Imports are limited to the importer's liaison teams (all teams for admins), and each
      import job to its creator or an admin.
+   - `assertVisible` / `loadVisible` in `src/server/requirements.ts` answer 需求不存在 when
+     anyone but the author edits, comments on, +1s, watches or attaches to a requirement that
+     was never submitted. Such a requirement can't be the original of a duplicate either.
 5. **Read queries**: everyone sees everything except other people's requirements that were
    never submitted: drafts, and drafts their author withdrew. The `visibility()` filter in
-   `src/server/queries.ts` keys on `submitted_at`, which every submission sets, and the detail
-   page and the attachment route (`getAttachment()`) apply the same rule.
+   `src/server/queries.ts` keys on `submitted_at`, which every submission sets. The detail
+   page, its related and duplicate-of links, and the attachment route (`getAttachment()`)
+   apply the same rule.
 
 ## Permission matrix
 
-| Capability                                     | Submitter                                            | Liaison (own team)     | RAT / chair                   | Admin                  |
-| ---------------------------------------------- | ---------------------------------------------------- | ---------------------- | ----------------------------- | ---------------------- |
-| Read requirements (not others' unsubmitted)    | ✓                                                    | ✓                      | ✓                             | ✓                      |
-| Submit for own teams                           | ✓                                                    | ✓ (skips confirmation) | ✓                             | ✓                      |
-| Submit for any team, with 代谁提交             |                                                      |                        | ✓ (skips confirmation)        | ✓ (skips confirmation) |
-| Edit content                                   | own, while draft / submitted / returned / needs_info |                        | ✓ (not withdrawn / duplicate) | ✓ (same)               |
-| Withdraw, appeal (once)                        | own                                                  |                        |                               |                        |
-| Confirm / return                               |                                                      | ✓                      |                               | ✓ (any team)           |
-| Supplement (待澄清)                            | own                                                  | ✓                      |                               |                        |
-| Record a decision, open 待评审                 |                                                      |                        | ✓                             |                        |
-| Resume a deferral                              |                                                      |                        | ✓                             |                        |
-| Schedule, reschedule, unschedule, 立即同步     |                                                      |                        | ✓                             | ✓                      |
-| Create or edit releases                        |                                                      |                        | ✓                             | ✓                      |
-| Excel import                                   |                                                      | ✓                      |                               | ✓ (any team)           |
-| Reopen a delivered requirement                 |                                                      |                        |                               | ✓                      |
-| 管理 pages (teams, dev teams, roles, settings) |                                                      |                        |                               | ✓                      |
-| +1, watch, comment                             | ✓                                                    | ✓                      | ✓                             | ✓                      |
+| Capability                                     | Submitter                                            | Liaison (own team)     | RAT / chair                           | Admin                  |
+| ---------------------------------------------- | ---------------------------------------------------- | ---------------------- | ------------------------------------- | ---------------------- |
+| Read requirements (not others' unsubmitted)    | ✓                                                    | ✓                      | ✓                                     | ✓                      |
+| Submit for own teams                           | ✓                                                    | ✓ (skips confirmation) | ✓                                     | ✓                      |
+| Submit for any team, with 代谁提交             |                                                      |                        | ✓ (skips confirmation)                | ✓ (skips confirmation) |
+| Edit content                                   | own, while draft / submitted / returned / needs_info |                        | ✓ (not draft / withdrawn / duplicate) | ✓ (same)               |
+| Withdraw, appeal (once)                        | own                                                  |                        |                                       |                        |
+| Confirm / return                               |                                                      | ✓                      |                                       | ✓ (any team)           |
+| Supplement (待澄清)                            | own                                                  | ✓                      |                                       |                        |
+| Record a decision, open 待评审                 |                                                      |                        | ✓                                     |                        |
+| Resume a deferral                              |                                                      |                        | ✓                                     |                        |
+| Schedule, reschedule, unschedule, 立即同步     |                                                      |                        | ✓                                     | ✓                      |
+| Create or edit releases                        |                                                      |                        | ✓                                     | ✓                      |
+| Excel import                                   |                                                      | ✓                      |                                       | ✓ (any team)           |
+| Reopen a delivered requirement                 |                                                      |                        |                                       | ✓                      |
+| 管理 pages (teams, dev teams, roles, settings) |                                                      |                        |                                       | ✓                      |
+| +1, watch, comment (not others' unsubmitted)   | ✓                                                    | ✓                      | ✓                                     | ✓                      |

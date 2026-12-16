@@ -1,7 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { attachment, notification } from "@/db/schema";
+import {
+  attachment,
+  comment,
+  notification,
+  plusOne,
+  relatedRequirement,
+  requirement,
+  watcher,
+} from "@/db/schema";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import { actorFor } from "./actor";
 import { getAttachment, getRequirementByCode, listRequirements, parseListFilters } from "./queries";
@@ -9,7 +17,10 @@ import {
   addAttachment,
   addComment,
   createRequirement,
+  togglePlusOne,
+  toggleWatch,
   transitionRequirement,
+  updateRequirement,
 } from "./requirements";
 
 let w: World;
@@ -95,5 +106,70 @@ describe("never-submitted requirements", () => {
     await addComment(w.submitter, submitted.id, "补充说明");
     const notes = await db.select().from(notification).where(eq(notification.userId, "lia"));
     expect(notes.map((n) => n.kind)).toEqual(["comment"]);
+  });
+});
+
+describe("someone else's never-submitted requirement", () => {
+  async function draftOf(owner: World["submitter"]) {
+    return createRequirement(owner, requirementInput(owner.teams[0].id), { submit: false });
+  }
+
+  test("can't be commented on, +1'd, watched, edited or attached to", async () => {
+    const d = await draftOf(w.submitter);
+    for (const other of [w.admin, w.rat, w.outsider]) {
+      await expect(addComment(other, d.id, "看到了")).rejects.toThrow("需求不存在");
+      await expect(togglePlusOne(other, d.id)).rejects.toThrow("需求不存在");
+      await expect(toggleWatch(other, d.id)).rejects.toThrow("需求不存在");
+      await expect(
+        updateRequirement(other, d.id, requirementInput(w.pay, { title: "改掉别人的草稿" })),
+      ).rejects.toThrow("需求不存在");
+      await expect(
+        addAttachment(other, {
+          requirementId: d.id,
+          url: "https://store.private.blob.vercel-storage.com/x.png",
+          pathname: "x.png",
+          name: "x.png",
+          size: 1,
+          contentType: "image/png",
+        }),
+      ).rejects.toThrow("需求不存在");
+    }
+    expect(await db.select().from(comment)).toEqual([]);
+    expect(await db.select().from(plusOne)).toEqual([]);
+    expect(await db.select().from(attachment)).toEqual([]);
+    const watchers = await db.select().from(watcher).where(eq(watcher.requirementId, d.id));
+    expect(watchers.map((x) => x.userId)).toEqual([w.submitter.id]);
+    const [row] = await db.select().from(requirement).where(eq(requirement.id, d.id));
+    expect(row.title).not.toBe("改掉别人的草稿");
+
+    await addComment(w.submitter, d.id, "自己的备注");
+    expect(await db.select().from(comment)).toHaveLength(1);
+  });
+
+  test("can't be chosen as the original of a duplicate", async () => {
+    const d = await draftOf(w.outsider);
+    const r = await createRequirement(w.liaison, requirementInput(w.pay), { submit: true });
+    await expect(
+      transitionRequirement(actorFor(w.rat), r.id, {
+        type: "decide",
+        outcome: "duplicate",
+        reason: "重复",
+        duplicateOfId: d.id,
+      }),
+    ).rejects.toThrow("所选的重复需求不存在");
+  });
+
+  test("isn't shown as a related requirement or duplicate original", async () => {
+    const d = await draftOf(w.outsider);
+    const r = await createRequirement(w.submitter, requirementInput(w.pay), { submit: true });
+    await db.insert(relatedRequirement).values({ requirementId: r.id, relatedId: d.id });
+    await db.update(requirement).set({ duplicateOfId: d.id }).where(eq(requirement.id, r.id));
+
+    const seen = await getRequirementByCode(r.code, w.submitter);
+    expect(seen?.related).toEqual([]);
+    expect(seen?.duplicateOf).toBeNull();
+    const own = await getRequirementByCode(r.code, w.outsider);
+    expect(own?.related.map((x) => x.code)).toEqual([d.code]);
+    expect(own?.duplicateOf?.code).toBe(d.code);
   });
 });

@@ -337,12 +337,12 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
       })
       .from(relatedRequirement)
       .innerJoin(requirement, eq(requirement.id, relatedRequirement.relatedId))
-      .where(eq(relatedRequirement.requirementId, id)),
+      .where(and(eq(relatedRequirement.requirementId, id), visibility(viewer.id))),
     row.r.duplicateOfId
       ? db
           .select({ seq: requirement.seq, title: requirement.title })
           .from(requirement)
-          .where(eq(requirement.id, row.r.duplicateOfId))
+          .where(and(eq(requirement.id, row.r.duplicateOfId), visibility(viewer.id)))
       : Promise.resolve([]),
   ]);
 

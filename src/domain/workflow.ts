@@ -175,6 +175,8 @@ export function availableActions(req: RequirementSnapshot, actor: Actor): Action
 
 export function canEditContent(req: RequirementSnapshot, actor: Actor): boolean {
   if (req.status === "withdrawn" || req.status === "duplicate") return false;
+  // Only its submitter can see a draft, so only they may change it.
+  if (req.status === "draft") return isSubmitter(actor, req);
   if (isRat(actor) || isAdmin(actor)) return true;
   return isSubmitter(actor, req) && SUBMITTER_EDITABLE.includes(req.status);
 }
