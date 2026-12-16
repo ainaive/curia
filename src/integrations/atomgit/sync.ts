@@ -278,9 +278,16 @@ async function applyIssueState(a: typeof allocation.$inferSelect, teamName: stri
 /**
  * Catches up on anything webhooks missed: per repo, re-reads Curia issues
  * updated since the last run, and re-queues requirements whose issues are
- * still missing.
+ * still missing. A repo that fails is reported and keeps its watermark, so
+ * the next run retries it; the other repos carry on. No new repo is started
+ * after `budgetMs`, which leaves the cron tick time to drain jobs.
  */
-export async function reconcile(): Promise<{ repos: number; updated: number }> {
+export async function reconcile({ budgetMs = Infinity }: { budgetMs?: number } = {}): Promise<{
+  repos: number;
+  updated: number;
+  errors: { repo: string; error: string }[];
+}> {
+  const deadline = Date.now() + budgetMs;
   const client = atomgitClient();
   const rows = await db
     .select({ a: allocation, teamName: devTeam.name })
@@ -296,29 +303,47 @@ export async function reconcile(): Promise<{ repos: number; updated: number }> {
   }
 
   let updated = 0;
-  for (const [repo, list] of byRepo) {
-    const startedAt = new Date();
-    const [state] = await db.select().from(syncState).where(eq(syncState.repo, repo));
-    const [owner, name] = splitRepo(repo);
-    const issues = await client.listIssues(owner, name, {
-      labels: ["curia"],
-      state: "all",
-      updatedAfter: state?.lastReconciledAt.toISOString(),
-    });
-    const byNumber = new Map(issues.map((i) => [i.number, i]));
-    for (const r of list) {
-      const issue = byNumber.get(r.a.issueNumber!);
-      if (issue && issue.state !== r.a.issueState) {
-        await applyIssueState(r.a, r.teamName, issue);
-        updated++;
-      }
+  const errors: { repo: string; error: string }[] = [];
+  for (const repo of [...byRepo.keys()].sort()) {
+    if (Date.now() >= deadline) break;
+    try {
+      updated += await reconcileRepo(client, repo, byRepo.get(repo)!);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[reconcile] ${repo} failed: ${message}`);
+      errors.push({ repo, error: message });
     }
-    await db
-      .insert(syncState)
-      .values({ repo, lastReconciledAt: startedAt })
-      .onConflictDoUpdate({ target: syncState.repo, set: { lastReconciledAt: startedAt } });
   }
-  return { repos: byRepo.size, updated };
+  return { repos: byRepo.size, updated, errors };
+}
+
+async function reconcileRepo(
+  client: AtomgitClient,
+  repo: string,
+  list: { a: typeof allocation.$inferSelect; teamName: string }[],
+): Promise<number> {
+  const startedAt = new Date();
+  const [state] = await db.select().from(syncState).where(eq(syncState.repo, repo));
+  const [owner, name] = splitRepo(repo);
+  const issues = await client.listIssues(owner, name, {
+    labels: ["curia"],
+    state: "all",
+    updatedAfter: state?.lastReconciledAt.toISOString(),
+  });
+  const byNumber = new Map(issues.map((i) => [i.number, i]));
+  let updated = 0;
+  for (const r of list) {
+    const issue = byNumber.get(r.a.issueNumber!);
+    if (issue && issue.state !== r.a.issueState) {
+      await applyIssueState(r.a, r.teamName, issue);
+      updated++;
+    }
+  }
+  await db
+    .insert(syncState)
+    .values({ repo, lastReconciledAt: startedAt })
+    .onConflictDoUpdate({ target: syncState.repo, set: { lastReconciledAt: startedAt } });
+  return updated;
 }
 
 /** Requirement ids that are scheduled but still have an issue to create. */

@@ -10,6 +10,8 @@ import { today } from "@/server/queries";
 import { transitionRequirement } from "@/server/requirements";
 
 export const maxDuration = 300;
+/** Stop starting repos this long after the tick began, so reconcile can't eat the drain's time. */
+const RECONCILE_UNTIL_MS = 120_000;
 /** Stop starting jobs this long after the tick began, leaving room to finish the last one. */
 const DRAIN_UNTIL_MS = 240_000;
 
@@ -50,15 +52,18 @@ export async function GET(request: Request) {
   let reconciled: Awaited<ReturnType<typeof reconcile>> | { error: string } = {
     repos: 0,
     updated: 0,
+    errors: [],
   };
   if (atomgitConfig.botToken) {
     try {
-      reconciled = await reconcile();
-      for (const id of await requirementsMissingIssues()) {
-        await enqueueJob(db, "atomgit.sync", { requirementId: id }, `atomgit.sync:${id}`);
-      }
+      reconciled = await reconcile({
+        budgetMs: Math.max(0, RECONCILE_UNTIL_MS - (Date.now() - startedAt)),
+      });
     } catch (error) {
       reconciled = { error: error instanceof Error ? error.message : String(error) };
+    }
+    for (const id of await requirementsMissingIssues()) {
+      await enqueueJob(db, "atomgit.sync", { requirementId: id }, `atomgit.sync:${id}`);
     }
   }
 

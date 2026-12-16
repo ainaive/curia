@@ -117,8 +117,14 @@ it:
 
 The client reads every page of the list (100 issues a page), so the watermark moves only after
 every changed issue has been read. Every list read in `src/integrations/atomgit/client.ts` pages
-the same way: issues, milestones and hooks. A list longer than 50 pages is an error, and the run
-stops before moving that repo's watermark.
+the same way: issues, milestones and hooks. A list longer than 50 pages (5,000 items) is an
+error.
+
+Repos are reconciled one at a time, in name order. A repo whose read fails, for example over
+that limit, keeps its watermark and is retried by the next run. The failure is logged and
+returned in `errors`, and the other repos carry on. In the cron tick, reconcile starts no new repo
+120 s after the tick began, so the job drain keeps its time; repos left over wait for the next
+tick with their watermarks unchanged.
 
 The tick then re-queues `atomgit.sync` for requirements that still have `pending` allocations.
 Both steps need `ATOMGIT_BOT_TOKEN`; without it, they are skipped.

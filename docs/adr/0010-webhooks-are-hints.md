@@ -23,7 +23,9 @@ be lost, or never registered on a repo.
 
 ## Consequences
 
-- A missed or malformed webhook only delays a status change until the next tick.
+- A missed or malformed webhook only delays a status change until the next tick that reads that
+  repo's issues successfully. A repo whose read fails keeps its watermark and is retried, and the
+  other repos are not held up.
 - Registering webhooks is optional, and the 系统设置 page does it in one click.
 - Update (2026-12-16): reconcile first read only one page (100 issues) per repo per tick, so
   when more had changed, the watermark moved past the rest. It now reads every page before

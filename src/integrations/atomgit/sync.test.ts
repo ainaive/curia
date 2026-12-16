@@ -208,6 +208,25 @@ describe("registerWebhooks", () => {
   });
 });
 
+describe("reconcile", () => {
+  test("one repo failing doesn't stop the others", async () => {
+    const { id } = await scheduled();
+    await syncRequirement(id);
+    const rows = await allocs(id);
+    const sec = rows.find((a) => a.issueRepo === "atomgit-dev/security")!;
+    const repo = rows.find((a) => a.issueRepo === "atomgit-dev/code-repo")!;
+    await closeIssue(sec.issueRepo!, sec.issueNumber!);
+    // A repo that can't be read, sorted ahead of the others.
+    await db.update(allocation).set({ issueRepo: "aaa-broken" }).where(eq(allocation.id, repo.id));
+
+    const result = await reconcile();
+    expect(result.errors.map((e) => e.repo)).toEqual(["aaa-broken"]);
+    expect(result.updated).toBe(1);
+    const [after] = await db.select().from(allocation).where(eq(allocation.id, sec.id));
+    expect(after.issueState).toBe("closed");
+  });
+});
+
 describe("reading past the first page", () => {
   test("reconcile sees an issue that is not among the 100 most recent", async () => {
     const { id } = await scheduled("repo");
@@ -250,9 +269,9 @@ describe("reading past the first page", () => {
     expect(state.issues.find((i) => i.repo === "atomgit-dev/code-repo")?.milestone).toBe(101);
   });
 
-  test("finds its webhook after other hooks fill the first page", async () => {
+  test("finds its webhook after other hooks fill the first page of 100", async () => {
     const client = atomgitClient();
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 100; i++) {
       await client.createHook("atomgit-dev", "code-repo", {
         url: `https://ci.example.com/hook/${i}`,
         password: "x",

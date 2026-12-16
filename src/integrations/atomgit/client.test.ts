@@ -9,3 +9,35 @@ test("a request that hangs fails after the timeout instead of holding its job", 
   const client = new AtomgitClient("https://api.example.com/api/v5", "token", hang, 20);
   await expect(client.getIssue("o", "r", 1)).rejects.toThrow();
 }, 2_000);
+
+/** A fetch serving `total` issues, `per_page` at a time, and counting requests. */
+function pagedIssues(total: number) {
+  const calls = { count: 0 };
+  const fetchImpl = (async (input: string | URL | Request) => {
+    calls.count++;
+    const url = new URL(String(input));
+    const page = Number(url.searchParams.get("page"));
+    const perPage = Number(url.searchParams.get("per_page"));
+    const from = (page - 1) * perPage;
+    const items = Array.from({ length: Math.max(0, Math.min(perPage, total - from)) }, (_, i) => ({
+      number: String(from + i + 1),
+      title: "t",
+      body: "",
+      state: "open",
+    }));
+    return new Response(JSON.stringify(items));
+  }) as typeof fetch;
+  return { calls, fetchImpl };
+}
+
+test("reads a list of exactly 50 full pages", async () => {
+  const { fetchImpl } = pagedIssues(5_000);
+  const client = new AtomgitClient("https://api.example.com/api/v5", "token", fetchImpl);
+  expect(await client.listIssues("o", "r")).toHaveLength(5_000);
+});
+
+test("refuses a list longer than 50 pages", async () => {
+  const { fetchImpl } = pagedIssues(5_001);
+  const client = new AtomgitClient("https://api.example.com/api/v5", "token", fetchImpl);
+  await expect(client.listIssues("o", "r")).rejects.toThrow("超过 5000 条");
+});

@@ -101,10 +101,11 @@ every call. It has `maxDuration = 300` and runs three steps in order:
 1. **Resume deferrals.** Every `deferred` requirement whose `deferred_until` is on or before
    today (Asia/Shanghai) goes back to 待评审 through a system `resume` transition. One failure
    is logged and doesn't stop the others.
-2. **Reconcile AtomGit**, only if a bot token is set. It runs `reconcile()`, then re-queues
-   `atomgit.sync` for scheduled requirements whose issues are still `pending`. An error here is
-   returned in the response rather than aborting the tick.
-3. **Drain** up to 50 jobs.
+2. **Reconcile AtomGit**, only if a bot token is set. It runs `reconcile()`, which starts no new
+   repo 120 s into the tick, then re-queues `atomgit.sync` for scheduled requirements whose
+   issues are still `pending`. Per-repo failures come back in `reconciled.errors`, and neither
+   they nor a failed reconcile stop the re-queue or the drain.
+3. **Drain** up to 50 jobs, starting none after 240 s.
 
 It responds with `{ resumed, reconciled, jobs }`. `vercel.json` schedules it at `0 1 * * *`
 (09:00 Beijing), which works on every Vercel plan. On Pro, run it every 10–15 minutes for faster

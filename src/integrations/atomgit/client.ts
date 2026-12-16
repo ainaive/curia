@@ -132,14 +132,18 @@ export class AtomgitClient {
    */
   private async list<T>(path: string, query: Query = {}): Promise<T[]> {
     const out: T[] = [];
-    for (let page = 1; page <= MAX_PAGES; page++) {
+    for (let page = 1; ; page++) {
       const raw =
         (await this.request<T[]>("GET", path, { query: { ...query, page, per_page: PER_PAGE } })) ??
         [];
+      if (raw.length === 0) return out;
+      // Exactly MAX_PAGES full pages is fine; anything after them is too much.
+      if (page > MAX_PAGES) {
+        throw new Error(`AtomGit GET ${path} 返回超过 ${MAX_PAGES * PER_PAGE} 条记录`);
+      }
       out.push(...raw);
       if (raw.length < PER_PAGE) return out;
     }
-    throw new Error(`AtomGit GET ${path} 返回超过 ${MAX_PAGES * PER_PAGE} 条记录`);
   }
 
   async getIssue(owner: string, repo: string, number: number): Promise<Issue> {
