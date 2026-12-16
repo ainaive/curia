@@ -19,7 +19,8 @@ const DRAIN_UNTIL_MS = 240_000;
  * Periodic housekeeping, called by Vercel Cron (or any external scheduler)
  * with `Authorization: Bearer $CRON_SECRET`:
  *  1. 暂缓 requirements whose review date has come return to 待评审;
- *  2. AtomGit reconcile (issue states missed by webhooks, missing issues);
+ *  2. AtomGit: re-queue requirements with missing issues, then reconcile
+ *     issue states that webhooks missed, within a time budget;
  *  3. drain the job outbox, retrying anything that failed earlier.
  */
 export async function GET(request: Request) {
@@ -58,14 +59,9 @@ export async function GET(request: Request) {
   };
   let requeueError: string | null = null;
   if (atomgitConfig.botToken) {
-    try {
-      reconciled = await reconcile({
-        budgetMs: Math.max(0, RECONCILE_UNTIL_MS - (Date.now() - startedAt)),
-      });
-    } catch (error) {
-      reconciled = { error: error instanceof Error ? error.message : String(error) };
-    }
-    // Its own boundary: a failure here must not cost the tick its drain.
+    // Before reconcile, so that nothing unbounded sits between reconcile's
+    // cutoff and the drain. Its own boundary: a failure must not cost the
+    // tick its reconcile or drain.
     try {
       for (const id of await requirementsMissingIssues()) {
         await enqueueJob(db, "atomgit.sync", { requirementId: id }, `atomgit.sync:${id}`);
@@ -73,6 +69,13 @@ export async function GET(request: Request) {
     } catch (error) {
       requeueError = error instanceof Error ? error.message : String(error);
       console.error("[cron] re-queue of missing issues failed", error);
+    }
+    try {
+      reconciled = await reconcile({
+        budgetMs: Math.max(0, RECONCILE_UNTIL_MS - (Date.now() - startedAt)),
+      });
+    } catch (error) {
+      reconciled = { error: error instanceof Error ? error.message : String(error) };
     }
   }
 

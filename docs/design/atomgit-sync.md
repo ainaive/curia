@@ -126,13 +126,15 @@ the back). A run always starts at least one repo, so consecutive runs reach ever
 each has time for only one. A repo whose read fails, for example over that limit, keeps its
 watermark; the failure is logged and returned in `errors`, and the other repos carry on.
 
-In the cron tick, reconcile starts no new repo 120 s after the tick began, and a listing still
-going 60 s after that is cut off as a failure, so the job drain keeps its time. The result
-reports `reconciled` and `deferred` (not reached this run). A repo whose changed issues can't be
-listed within that window fails every time it comes round, until its listing gets shorter.
+In the cron tick, reconcile starts no new repo 120 s after the tick began. A repo still listing,
+or still applying changes, 60 s after that is stopped as a failure, so the job drain keeps its
+time. Stopping while applying keeps the watermark, and the next run skips the changes already
+applied, since those states now match. The result reports `reconciled` and `deferred` (not
+reached this run). A repo whose changed issues can't be listed within that window fails every
+time it comes round, until its listing gets shorter.
 
-The tick then re-queues `atomgit.sync` for requirements that still have `pending` allocations.
-Both steps need `ATOMGIT_BOT_TOKEN`; without it, they are skipped.
+Just before reconcile, the tick re-queues `atomgit.sync` for requirements that still have
+`pending` allocations. Both steps need `ATOMGIT_BOT_TOKEN`; without it, they are skipped.
 
 ### Release → delivered
 

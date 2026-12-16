@@ -18,7 +18,7 @@ be lost, or never registered on a repo.
 - The parser accepts GitCode, Gitee and GitLab payload shapes, and the payload is never trusted
   for state: `refreshIssue()` re-reads the issue through the API.
 - `/api/cron/tick` runs `reconcile()`: for each repo, it lists `curia` issues updated since a
-  per-repo watermark (`sync_state`) and applies state changes. It then re-queues sync for
+  per-repo watermark (`sync_state`) and applies state changes. It also re-queues sync for
   requirements whose issues are still missing.
 
 ## Consequences

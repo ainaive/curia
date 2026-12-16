@@ -275,7 +275,7 @@ async function applyIssueState(a: typeof allocation.$inferSelect, teamName: stri
   }
 }
 
-/** How long one repo's listing may run past reconcile's budget before it is cut off. */
+/** How long one repo may keep listing or applying past reconcile's budget before it is cut off. */
 const LISTING_GRACE_MS = 60_000;
 
 /**
@@ -285,8 +285,8 @@ const LISTING_GRACE_MS = 60_000;
  *
  * Repos go in order of their last attempt, oldest (or never tried) first,
  * so a run that stops early is picked up by the next. A run always starts
- * at least one repo, and starts no other after `budgetMs`; a listing still
- * going LISTING_GRACE_MS after that is cut off. A repo that fails is
+ * at least one repo, and starts no other after `budgetMs`; a repo still
+ * listing or applying changes LISTING_GRACE_MS after that is cut off. A repo that fails is
  * reported and keeps its watermark, and the others carry on.
  */
 export async function reconcile({ budgetMs = Infinity }: { budgetMs?: number } = {}): Promise<{
@@ -335,7 +335,8 @@ export async function reconcile({ budgetMs = Infinity }: { budgetMs?: number } =
   return { repos: order.length, reconciled, deferred, updated, errors };
 }
 
-async function reconcileRepo(
+/** One repo's reconcile step; exported for tests. */
+export async function reconcileRepo(
   client: AtomgitClient,
   repo: string,
   list: { a: typeof allocation.$inferSelect; teamName: string }[],
@@ -360,6 +361,11 @@ async function reconcileRepo(
   for (const r of list) {
     const issue = byNumber.get(r.a.issueNumber!);
     if (issue && issue.state !== r.a.issueState) {
+      // Applying is bounded too. Stopping here keeps the watermark, and the
+      // next run skips what was already applied, since those states match.
+      if (Date.now() >= deadline) {
+        throw new Error(`${repo} 的 Issue 状态未在时限内处理完（已处理 ${updated} 个），下次继续`);
+      }
       await applyIssueState(r.a, r.teamName, issue);
       updated++;
     }

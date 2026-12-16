@@ -1,16 +1,27 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  test,
+} from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { allocation, release, requirement, requirementEvent } from "@/db/schema";
+import { allocation, release, requirement, requirementEvent, syncState } from "@/db/schema";
 import { actorFor } from "@/server/actor";
 import { updateRelease } from "@/server/admin";
 import { createRequirement, transitionRequirement } from "@/server/requirements";
 import { FAKE_BOT_TOKEN, startFakeAtomgit } from "../../../scripts/fake-atomgit";
 import { requirementInput, resetData, seedWorld, type World } from "../../../test/fixtures";
+import type { AtomgitClient, Issue } from "./client";
 import {
   atomgitClient,
   checkDelivery,
   reconcile,
+  reconcileRepo,
   refreshIssue,
   registerWebhooks,
   syncRequirement,
@@ -224,6 +235,32 @@ describe("reconcile", () => {
     expect(result.updated).toBe(1);
     const [after] = await db.select().from(allocation).where(eq(allocation.id, sec.id));
     expect(after.issueState).toBe("closed");
+  });
+});
+
+describe("reconcile deadline", () => {
+  afterEach(() => setSystemTime());
+
+  test("stops applying changes at the deadline and keeps the watermark", async () => {
+    const { id } = await scheduled("repo");
+    await syncRequirement(id);
+    const [a] = await allocs(id);
+    const t0 = Date.now();
+    setSystemTime(new Date(t0));
+    // The listing comes back after the deadline with a change to apply.
+    const slow = {
+      listIssues: async () => {
+        setSystemTime(new Date(t0 + 120_000));
+        return [{ number: a.issueNumber!, state: "closed", assignee: null } as Issue];
+      },
+    } as unknown as AtomgitClient;
+
+    await expect(
+      reconcileRepo(slow, a.issueRepo!, [{ a, teamName: "代码仓" }], t0 + 60_000),
+    ).rejects.toThrow("时限");
+    expect((await allocs(id))[0].issueState).toBe("open");
+    const [state] = await db.select().from(syncState).where(eq(syncState.repo, a.issueRepo!));
+    expect(state.lastReconciledAt).toBeNull();
   });
 });
 
