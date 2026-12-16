@@ -78,7 +78,10 @@ async function claimOne(where?: SQL): Promise<JobRow | null> {
       status: "running",
       lockedAt: sql`now()`,
       claimToken: sql`gen_random_uuid()::text`,
-      attempts: sql`${job.attempts} + 1`,
+      // A rerun queued for a dead run is this claim's own request: it reads
+      // the latest data, so it consumes the rerun and starts at attempt 1.
+      attempts: sql`case when ${job.rerun} then 1 else ${job.attempts} + 1 end`,
+      rerun: false,
     })
     .where(
       inArray(

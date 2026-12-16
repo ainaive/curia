@@ -251,6 +251,22 @@ describe("runJobNow", () => {
 });
 
 describe("fencing", () => {
+  test("a takeover consumes the rerun queued for the run it replaces", async () => {
+    const h = heldHandler("test.takeover");
+    await enqueueJob(db, "test.takeover", { v: 1 }, "to");
+    const dead = drainJobs(1);
+    await h.firstStarted;
+    await enqueueJob(db, "test.takeover", { v: 2 }, "to");
+    // The first run's worker is presumed dead; the takeover already has v2.
+    await db.update(job).set({ lockedAt: sql`now() - interval '6 minutes'` });
+    expect(await drainJobs(5)).toEqual({ done: 1, failed: 0 });
+    expect(h.runs).toEqual([{ v: 1 }, { v: 2 }]);
+    const after = await row("to");
+    expect(after).toMatchObject({ status: "done", rerun: false, attempts: 1 });
+    h.release();
+    await dead;
+  });
+
   test("a run that lost its lock can't touch a later claim, even after attempts reset", async () => {
     const h = gatedHandler("test.fence", 0);
     await enqueueJob(db, "test.fence", {}, "fence");

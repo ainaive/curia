@@ -58,6 +58,9 @@ away, up to 3 times and only before the drain's deadline. Those reruns don't cou
 failed: the newer request starts with fresh attempts and no backoff, which is for retrying the
 same request.
 
+A claim that takes over a dead run reads the latest data anyway, so if a rerun was queued for that
+run, the claim clears it and counts as attempt 1 of the newer request.
+
 Every job time (`run_after`, `locked_at`, backoff) is read and written with the database's
 `now()`, never the app server's clock. Postgres keeps microseconds and JavaScript milliseconds,
 so comparing the two missed a job enqueued a moment earlier, and any clock skew between the
