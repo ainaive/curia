@@ -373,7 +373,22 @@ export function validateRows(
       v.outcome = "duplicate";
     else v.outcome = "ok";
   }
+  // A row merged into a row that won't be imported would lose its content,
+  // so it needs a decision again. Targets come earlier in the file, so one
+  // pass also catches a merge into a row that was itself merged away.
+  const byNumber = new Map(validated.map((v) => [v.rowNumber, v]));
+  for (const v of validated) {
+    if (v.resolution !== "merge" || !v.fileDuplicateOf) continue;
+    if (byNumber.get(v.fileDuplicateOf)?.outcome !== "ok") v.outcome = "duplicate";
+  }
   return validated;
+}
+
+/** Rows merged into a row that won't be imported, as `[row, target]` pairs. */
+export function orphanedMerges(validated: ValidatedRow[]): [number, number][] {
+  return validated
+    .filter((v) => v.resolution === "merge" && v.fileDuplicateOf && v.outcome === "duplicate")
+    .map((v) => [v.rowNumber, v.fileDuplicateOf!]);
 }
 
 /** Distinct raw values in a mapped column that can't be recognised (the value-mapping step). */

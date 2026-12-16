@@ -156,6 +156,22 @@ describe("validateRows", () => {
     expect(v[0].values.impact).toBe("multi_team");
   });
 
+  test("a row merged into a row that won't be imported needs a decision again", () => {
+    const readme = ["仓库 README 模板库", "支付中台", "2027-03-31", "2", "本团队", "低", ""];
+    const merged = (target: object) =>
+      validateRows(
+        [
+          { ...row(10, readme), ...target },
+          { ...row(27, readme), resolution: "merge" as const },
+        ],
+        mapping,
+        ctx,
+      )[1].outcome;
+    expect(merged({})).toBe("skip");
+    expect(merged({ resolution: "skip" })).toBe("duplicate");
+    expect(merged({ overrides: { expectedDate: "下季度" } })).toBe("duplicate");
+  });
+
   test("liaisons can't import for other teams", () => {
     const v = validateRows(
       [row(2, ["标题标题", "前端研发部", "2027-02-28", "3", "本团队", "中", ""])],

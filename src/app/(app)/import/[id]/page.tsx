@@ -132,7 +132,10 @@ function RowActions({ id, v }: { id: string; v: ValidatedRow }) {
   ) {
     const label = {
       skip: "已跳过",
-      merge: `并入第 ${v.fileDuplicateOf} 行`,
+      merge:
+        v.outcome === "duplicate"
+          ? `并入第 ${v.fileDuplicateOf} 行，但该行不会导入，请先处理该行或撤销`
+          : `并入第 ${v.fileDuplicateOf} 行`,
       plus_one: `改为为 ${v.duplicate?.code} +1`,
       import: "仍然导入",
     }[v.resolution];

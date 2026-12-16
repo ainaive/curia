@@ -117,6 +117,17 @@ describe("import flow", () => {
     await expect(commitImport(w.liaison, id)).rejects.toThrow("疑似重复需先处理");
   });
 
+  test("blocks commit when a row is merged into a row that won't be imported", async () => {
+    const id = await startJob();
+    await updateRow(w.liaison, id, 4, { resolution: "plus_one" });
+    await updateRow(w.liaison, id, 11, { resolution: "merge" });
+    await updateRow(w.liaison, id, 9, { resolution: "skip" });
+    await expect(commitImport(w.liaison, id)).rejects.toThrow("第 11 行要并入的第 9 行不会导入");
+    expect(
+      await db.select().from(requirementEvent).where(eq(requirementEvent.action, "import")),
+    ).toEqual([]);
+  });
+
   test("a saved template is applied to the next upload", async () => {
     const first = await startJob();
     const review = await getImportReview(w.liaison, first);

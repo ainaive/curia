@@ -23,6 +23,7 @@ import {
 } from "@/db/schema";
 import {
   autoMapColumns,
+  orphanedMerges,
   validateRows,
   type ImportContext,
   type ImportField,
@@ -238,6 +239,11 @@ export async function updateRow(
 export async function commitImport(u: ServiceUser, id: string) {
   const { job, validated, summary } = await getImportReview(u, id);
   if (job.status === "done") throw new ServiceError("该导入已完成");
+  const orphans = orphanedMerges(validated);
+  if (orphans.length > 0) {
+    const [row, target] = orphans[0];
+    throw new ServiceError(`第 ${row} 行要并入的第 ${target} 行不会导入，请先处理该行或撤销合并`);
+  }
   if (summary.duplicate > 0) throw new ServiceError(`还有 ${summary.duplicate} 条疑似重复需先处理`);
   if (summary.ok === 0) throw new ServiceError("没有可导入的行");
 
