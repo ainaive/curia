@@ -70,7 +70,8 @@ It is enqueued by:
 
 - schedule, reschedule and unschedule;
 - an edit to a scheduled requirement;
-- the 立即同步 button on the detail page (RAT and admin), which also drains a few jobs inline;
+- the 立即同步 button on the detail page (RAT and admin), which runs that requirement's sync job
+  inline, ahead of the queue;
 - the cron tick, for scheduled requirements whose issues are still `pending`.
 
 Labels are set only when an issue is created. The comment posted when a team's issue is closed

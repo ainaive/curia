@@ -168,3 +168,26 @@ export async function drainJobs(
   }
   return tally;
 }
+
+/**
+ * Runs the job with this dedupe key now, ahead of the queue (立即同步). The
+ * caller enqueues it first, which makes it due. "busy" means another drain
+ * is running it: that enqueue marked it to rerun, and that drain runs it
+ * again as soon as the current run ends.
+ */
+export async function runJobNow(dedupeKey: string): Promise<"done" | "failed" | "busy"> {
+  const claimed = await claimOne(eq(job.dedupeKey, dedupeKey));
+  if (claimed) {
+    const tally = { done: 0, failed: 0 };
+    await runClaimed(claimed, tally);
+    return tally.failed > 0 ? "failed" : "done";
+  }
+  // Not claimable: running elsewhere, or a drain finished it in the meantime.
+  const [current] = await db
+    .select({ status: job.status })
+    .from(job)
+    .where(eq(job.dedupeKey, dedupeKey));
+  if (current?.status === "done") return "done";
+  if (current?.status === "failed") return "failed";
+  return "busy";
+}

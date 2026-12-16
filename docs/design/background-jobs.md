@@ -79,12 +79,12 @@ changes nothing.
 
 ## Who drains the queue
 
-| Caller                                  | Limit | When                                                                                                                              |
-| --------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `kickJobs()` (`src/server/run-jobs.ts`) | 10    | After the response, via `after()`. Called by the requirement, comment, bulk-confirm and release actions, and by the webhook route |
-| 立即同步 (`syncNowAction`)              | 5     | Inline, so the button can report success                                                                                          |
-| 重试失败任务并立即执行 on 系统设置      | 50    | Resets every failed job to pending, then drains                                                                                   |
-| `/api/cron/tick`                        | 50    | Daily by default                                                                                                                  |
+| Caller                                  | Limit | When                                                                                                                                                                                      |
+| --------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kickJobs()` (`src/server/run-jobs.ts`) | 10    | After the response, via `after()`. Called by the requirement, comment, bulk-confirm and release actions, and by the webhook route                                                         |
+| 立即同步 (`syncNowAction`)              | 1     | `runJobNow()` runs that requirement's `atomgit.sync` inline, ahead of the queue, and reports the result. If another drain is running it, the button says so, and that drain runs it again |
+| 重试失败任务并立即执行 on 系统设置      | 50    | Resets every failed job to pending, then drains                                                                                                                                           |
+| `/api/cron/tick`                        | 50    | Daily by default                                                                                                                                                                          |
 
 The Excel import commit and the demo-data generator don't call `kickJobs()`. Their email jobs
 wait for the next drain.

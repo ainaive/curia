@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { job } from "@/db/schema";
 import { resetData } from "../../test/fixtures";
-import { drainJobs, enqueueJob, registerJobHandler } from "./jobs";
+import { drainJobs, enqueueJob, registerJobHandler, runJobNow } from "./jobs";
 
 beforeEach(resetData);
 afterEach(() => setSystemTime());
@@ -140,5 +140,42 @@ describe("claiming", () => {
     const after = await row("overlap");
     expect(after.status).toBe("done");
     expect(after.lastError).toBeNull();
+  });
+});
+
+describe("runJobNow", () => {
+  test("runs the job with that key, ahead of older due jobs", async () => {
+    const ran: string[] = [];
+    registerJobHandler("test.now", async (payload) => {
+      ran.push(String(payload.k));
+    });
+    for (let i = 0; i < 6; i++) await enqueueJob(db, "test.now", { k: `old${i}` }, `old${i}`);
+    await db.update(job).set({ runAfter: sql`now() - interval '1 minute'` });
+    await enqueueJob(db, "test.now", { k: "mine" }, "mine");
+
+    expect(await runJobNow("mine")).toBe("done");
+    expect(ran).toEqual(["mine"]);
+    expect((await db.select().from(job).where(eq(job.status, "pending"))).length).toBe(6);
+  });
+
+  test("reports a failure, leaving the job to retry", async () => {
+    registerJobHandler("test.now-fail", async () => {
+      throw new Error("AtomGit 502");
+    });
+    await enqueueJob(db, "test.now-fail", {}, "nf");
+    expect(await runJobNow("nf")).toBe("failed");
+    expect((await row("nf")).status).toBe("pending");
+  });
+
+  test("reports busy while another drain runs it, and that drain runs it again", async () => {
+    const h = heldHandler("test.now-busy");
+    await enqueueJob(db, "test.now-busy", { v: 1 }, "nb");
+    const drain = drainJobs(1);
+    await h.firstStarted;
+    await enqueueJob(db, "test.now-busy", { v: 2 }, "nb");
+    expect(await runJobNow("nb")).toBe("busy");
+    h.release();
+    await drain;
+    expect(h.runs).toEqual([{ v: 1 }, { v: 2 }]);
   });
 });
