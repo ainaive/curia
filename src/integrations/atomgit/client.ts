@@ -43,6 +43,11 @@ export interface Hook {
 
 type Query = Record<string, string | number | undefined | null>;
 
+/** The API's largest page size. */
+const PER_PAGE = 100;
+/** A list longer than this is treated as an error, not read to the end. */
+const MAX_PAGES = 50;
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function toIssue(raw: any): Issue {
   const state = String(raw.state ?? "").toLowerCase();
@@ -113,6 +118,23 @@ export class AtomgitClient {
     return (text ? JSON.parse(text) : null) as T;
   }
 
+  /**
+   * Reads every page of a list endpoint. The API pages everything (20 items by
+   * default), and a caller that stops at the first page silently misses the
+   * rest, so all list reads go through here.
+   */
+  private async list<T>(path: string, query: Query = {}): Promise<T[]> {
+    const out: T[] = [];
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const raw =
+        (await this.request<T[]>("GET", path, { query: { ...query, page, per_page: PER_PAGE } })) ??
+        [];
+      out.push(...raw);
+      if (raw.length < PER_PAGE) return out;
+    }
+    throw new Error(`AtomGit GET ${path} 返回超过 ${MAX_PAGES * PER_PAGE} 条记录`);
+  }
+
   async getIssue(owner: string, repo: string, number: number): Promise<Issue> {
     return toIssue(await this.request("GET", `/repos/${owner}/${repo}/issues/${number}`));
   }
@@ -124,19 +146,14 @@ export class AtomgitClient {
       labels?: string[];
       state?: "open" | "closed" | "all";
       updatedAfter?: string;
-      page?: number;
     } = {},
   ): Promise<Issue[]> {
-    const raw = await this.request<unknown[]>("GET", `/repos/${owner}/${repo}/issues`, {
-      query: {
-        labels: opts.labels?.join(","),
-        state: opts.state ?? "all",
-        updated_after: opts.updatedAfter,
-        page: opts.page ?? 1,
-        per_page: 100,
-      },
+    const raw = await this.list<unknown>(`/repos/${owner}/${repo}/issues`, {
+      labels: opts.labels?.join(","),
+      state: opts.state ?? "all",
+      updated_after: opts.updatedAfter,
     });
-    return (raw ?? []).map(toIssue);
+    return raw.map(toIssue);
   }
 
   /** GitCode puts the owner in the path and the repo in the form body. */
@@ -194,10 +211,8 @@ export class AtomgitClient {
   }
 
   async listMilestones(owner: string, repo: string): Promise<Milestone[]> {
-    const raw = await this.request<unknown[]>("GET", `/repos/${owner}/${repo}/milestones`, {
-      query: { state: "all", per_page: 100 },
-    });
-    return (raw ?? []).map(toMilestone);
+    const raw = await this.list<unknown>(`/repos/${owner}/${repo}/milestones`, { state: "all" });
+    return raw.map(toMilestone);
   }
 
   async createMilestone(
@@ -224,11 +239,8 @@ export class AtomgitClient {
   }
 
   async listHooks(owner: string, repo: string): Promise<Hook[]> {
-    const raw = await this.request<{ id: number; url: string }[]>(
-      "GET",
-      `/repos/${owner}/${repo}/hooks`,
-    );
-    return (raw ?? []).map((h) => ({ id: Number(h.id), url: String(h.url) }));
+    const raw = await this.list<{ id: number; url: string }>(`/repos/${owner}/${repo}/hooks`);
+    return raw.map((h) => ({ id: Number(h.id), url: String(h.url) }));
   }
 
   async createHook(owner: string, repo: string, input: { url: string; password: string }) {

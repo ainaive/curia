@@ -47,8 +47,8 @@ flowchart LR
   Postgres. A private Vercel Blob store holds attachments. Resend sends email only when
   `RESEND_API_KEY` is set.
 - **Cron** calls `/api/cron/tick` once a day by default. The tick runs jobs that post-response
-  work left behind and reconciles issue states that webhooks missed, up to 100 changed issues
-  per repo ([atomgit-sync.md](design/atomgit-sync.md#reconcile-cron)); see
+  work left behind and reconciles issue states that webhooks missed
+  ([atomgit-sync.md](design/atomgit-sync.md#reconcile-cron)); see
   [background-jobs.md](design/background-jobs.md).
 
 ## Code layers

@@ -7,7 +7,14 @@ import { updateRelease } from "@/server/admin";
 import { createRequirement, transitionRequirement } from "@/server/requirements";
 import { FAKE_BOT_TOKEN, startFakeAtomgit } from "../../../scripts/fake-atomgit";
 import { requirementInput, resetData, seedWorld, type World } from "../../../test/fixtures";
-import { checkDelivery, reconcile, refreshIssue, registerWebhooks, syncRequirement } from "./sync";
+import {
+  atomgitClient,
+  checkDelivery,
+  reconcile,
+  refreshIssue,
+  registerWebhooks,
+  syncRequirement,
+} from "./sync";
 
 let server: ReturnType<typeof startFakeAtomgit>;
 let base: string;
@@ -198,5 +205,65 @@ describe("registerWebhooks", () => {
       "atomgit-dev/platform",
       "atomgit-dev/security",
     ]);
+  });
+});
+
+describe("reading past the first page", () => {
+  test("reconcile sees an issue that is not among the 100 most recent", async () => {
+    const { id } = await scheduled("repo");
+    await syncRequirement(id);
+    const [a] = await allocs(id);
+    await closeIssue(a.issueRepo!, a.issueNumber!);
+    // 100 newer Curia issues push it onto the second page.
+    const client = atomgitClient();
+    for (let i = 0; i < 100; i++) {
+      await client.createIssue("atomgit-dev", {
+        repo: "code-repo",
+        title: `[CUR-X${i}] 其他需求`,
+        body: "",
+        labels: ["curia"],
+      });
+    }
+    await reconcile();
+    expect((await allocs(id))[0].issueState).toBe("closed");
+  });
+
+  test("adopts a release's milestone that is not on the first page", async () => {
+    const client = atomgitClient();
+    for (let i = 0; i < 100; i++) {
+      await client.createMilestone("atomgit-dev", "code-repo", {
+        title: `v0.${i}`,
+        dueOn: "2026-01-01",
+      });
+    }
+    await client.createMilestone("atomgit-dev", "code-repo", {
+      title: "v3.8",
+      dueOn: "2026-08-01",
+    });
+    const { id } = await scheduled("repo");
+    await syncRequirement(id);
+    const state = await fakeState();
+    const v38 = state.milestones.filter(
+      (m) => m.repo === "atomgit-dev/code-repo" && m.title === "v3.8",
+    );
+    expect(v38.map((m) => m.number)).toEqual([101]);
+    expect(state.issues.find((i) => i.repo === "atomgit-dev/code-repo")?.milestone).toBe(101);
+  });
+
+  test("finds its webhook after other hooks fill the first page", async () => {
+    const client = atomgitClient();
+    for (let i = 0; i < 25; i++) {
+      await client.createHook("atomgit-dev", "code-repo", {
+        url: `https://ci.example.com/hook/${i}`,
+        password: "x",
+      });
+    }
+    await registerWebhooks();
+    const again = await registerWebhooks();
+    expect(again.every((r) => !r.created)).toBe(true);
+    const ours = (await fakeState()).hooks.filter(
+      (h) => h.repo === "atomgit-dev/code-repo" && !h.url.startsWith("https://ci."),
+    );
+    expect(ours).toHaveLength(1);
   });
 });

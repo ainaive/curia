@@ -23,8 +23,8 @@ be lost, or never registered on a repo.
 
 ## Consequences
 
-- A missed or malformed webhook only delays a status change until the next tick, as long as no
-  more than 100 of that repo's Curia issues changed since the previous one (the next point).
+- A missed or malformed webhook only delays a status change until the next tick.
 - Registering webhooks is optional, and the 系统设置 page does it in one click.
-- Reconcile reads only one page (100 issues) per repo per tick. If more changed since the last
-  run, the rest are skipped, because the watermark still advances. This is a tracked follow-up.
+- Update (2026-12-16): reconcile first read only one page (100 issues) per repo per tick, so
+  when more had changed, the watermark moved past the rest. It now reads every page before
+  moving the watermark.

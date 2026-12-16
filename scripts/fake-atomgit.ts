@@ -8,13 +8,16 @@
  *           GET  /api/v5/user/memberships/orgs/:org
  *           POST /api/v5/repos/:owner/issues                (repo in body, as documented)
  *           PATCH /api/v5/repos/:owner/issues/:number       (repo in body)
- *           GET  /api/v5/repos/:owner/:repo/issues[?labels&state&updated_after]
+ *           GET  /api/v5/repos/:owner/:repo/issues[?labels&state&updated_after]  (newest first)
  *           GET  /api/v5/repos/:owner/:repo/issues/:number
  *           POST /api/v5/repos/:owner/:repo/issues/:number/comments
  *           GET|POST /api/v5/repos/:owner/:repo/milestones · PATCH …/milestones/:number
  *           GET|POST /api/v5/repos/:owner/:repo/hooks
  *   Test    POST /__fake/issues/:owner/:repo/:number/state  {"state":"closed"}  → fires webhooks
  *           GET  /__fake/state · POST /__fake/reset
+ *
+ * Lists are paged like the real API: `page` (from 1) and `per_page` (default
+ * 20, at most 100), so code that reads only the first page fails in tests.
  *
  * Run: bun run fake-atomgit   (PORT defaults to 4010)
  */
@@ -96,6 +99,13 @@ const json = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json; charset=utf-8" },
   });
 const notFound = () => json({ message: "404 Not Found" }, 404);
+
+/** One page of `items`, as `?page=&per_page=` select it. */
+function paged<T>(items: T[], url: URL): T[] {
+  const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
+  const perPage = Math.min(100, Math.max(1, Number(url.searchParams.get("per_page")) || 20));
+  return items.slice((page - 1) * perPage, page * perPage);
+}
 
 function tokenUser(req: Request, url: URL): FakeUser | null {
   const header = req.headers.get("authorization") ?? "";
@@ -319,7 +329,8 @@ export function startFakeAtomgit(port = Number(process.env.PORT ?? 4010)) {
             (st === "all" || i.state === st) &&
             (!after || i.updated_at > after),
         );
-        return json(list.map((i) => issueJson(i, base)));
+        list.sort((a, b) => b.number - a.number);
+        return json(paged(list, url).map((i) => issueJson(i, base)));
       }
       if (method === "GET" && (m = api.match(/^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)$/))) {
         const issue = state.issues.find(
@@ -343,10 +354,14 @@ export function startFakeAtomgit(port = Number(process.env.PORT ?? 4010)) {
         const repo = `${m[1]}/${m[2]}`;
         if (method === "GET") {
           const st = url.searchParams.get("state") ?? "open";
+          const list = state.milestones.filter(
+            (x) => x.repo === repo && (st === "all" || x.state === st),
+          );
           return json(
-            state.milestones
-              .filter((x) => x.repo === repo && (st === "all" || x.state === st))
-              .map((x) => ({ ...x, state: x.state === "open" ? "active" : "closed" })),
+            paged(list, url).map((x) => ({
+              ...x,
+              state: x.state === "open" ? "active" : "closed",
+            })),
           );
         }
         if (method === "POST") {
@@ -376,9 +391,8 @@ export function startFakeAtomgit(port = Number(process.env.PORT ?? 4010)) {
       }
       if (method === "GET" && (m = api.match(/^\/repos\/([^/]+)\/([^/]+)\/hooks$/))) {
         const repo = `${m[1]}/${m[2]}`;
-        return json(
-          state.hooks.filter((h) => h.repo === repo).map((h) => ({ id: h.id, url: h.url })),
-        );
+        const list = state.hooks.filter((h) => h.repo === repo);
+        return json(paged(list, url).map((h) => ({ id: h.id, url: h.url })));
       }
       if (method === "POST" && (m = api.match(/^\/repos\/([^/]+)\/([^/]+)\/hooks$/))) {
         const body = await readBody(req);
