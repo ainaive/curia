@@ -70,7 +70,8 @@ It is enqueued by:
 
 - schedule, reschedule and unschedule;
 - an edit to a scheduled requirement;
-- the 立即同步 button on the detail page (RAT and admin), which also drains a few jobs inline;
+- the 立即同步 button on the detail page (RAT and admin), which runs that requirement's sync job
+  inline, ahead of the queue;
 - the cron tick, for scheduled requirements whose issues are still `pending`.
 
 Labels are set only when an issue is created. The comment posted when a team's issue is closed
@@ -114,13 +115,26 @@ it:
 2. applies any state changes;
 3. moves the watermark to the time the run started.
 
-The list is a single page of 100 issues. If more than 100 of a repo's Curia issues changed since
-the last run, the rest are not read, but the watermark still moves past them. Later runs won't
-see those changes unless the issue changes again; until then, only a webhook or 立即同步 (which
-reads each of the requirement's issues by number) picks them up.
+The client reads every page of the list (100 issues a page), so the watermark moves only after
+every changed issue has been read. Every list read in `src/integrations/atomgit/client.ts` pages
+the same way: issues, milestones and hooks. A list longer than 50 pages (5,000 items) is an
+error.
 
-The tick then re-queues `atomgit.sync` for requirements that still have `pending` allocations.
-Both steps need `ATOMGIT_BOT_TOKEN`; without it, they are skipped.
+Repos are reconciled one at a time, the one attempted longest ago first
+(`sync_state.last_attempted_at`, which is set before the read, so a slow or failing repo moves to
+the back). A run always starts at least one repo, so consecutive runs reach every repo even when
+each has time for only one. A repo whose read fails, for example over that limit, keeps its
+watermark; the failure is logged and returned in `errors`, and the other repos carry on.
+
+In the cron tick, reconcile starts no new repo 120 s after the tick began. A repo still listing,
+or still applying changes, 60 s after that is stopped as a failure, so the job drain keeps its
+time. Stopping while applying keeps the watermark, and the next run skips the changes already
+applied, since those states now match. The result reports `reconciled` and `deferred` (not
+reached this run). A repo whose changed issues can't be listed within that window fails every
+time it comes round, until its listing gets shorter.
+
+Just before reconcile, the tick re-queues `atomgit.sync` for requirements that still have
+`pending` allocations. Both steps need `ATOMGIT_BOT_TOKEN`; without it, they are skipped.
 
 ### Release → delivered
 
@@ -160,8 +174,6 @@ pointing at that URL. The hook subscribes to issue events only.
 
 These are tracked as follow-ups:
 
-- `listIssues` and `listMilestones` read only the first page (100 items), and reconcile advances
-  its watermark regardless (see [Reconcile](#reconcile-cron)).
 - Reopening a delivered requirement changes nothing on AtomGit and enqueues nothing. While its
   issues stay closed, the next `syncRequirement` (立即同步, or any change that re-syncs it)
   delivers it again.

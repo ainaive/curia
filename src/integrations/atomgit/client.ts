@@ -43,6 +43,16 @@ export interface Hook {
 
 type Query = Record<string, string | number | undefined | null>;
 
+/** The API's largest page size. */
+const PER_PAGE = 100;
+/** A list longer than this is treated as an error, not read to the end. */
+const MAX_PAGES = 50;
+/**
+ * Per request. A hung call would otherwise hold its job past the 5-minute
+ * stale lock, and another drain would start the same job alongside it.
+ */
+const REQUEST_TIMEOUT_MS = 30_000;
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function toIssue(raw: any): Issue {
   const state = String(raw.state ?? "").toLowerCase();
@@ -78,6 +88,7 @@ export class AtomgitClient {
     private readonly apiUrl: string,
     private readonly token: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly timeoutMs = REQUEST_TIMEOUT_MS,
   ) {
     if (!token) throw new Error("ATOMGIT_BOT_TOKEN 未配置，无法同步 AtomGit");
   }
@@ -99,6 +110,7 @@ export class AtomgitClient {
         ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
       },
       cache: "no-store",
+      signal: AbortSignal.timeout(this.timeoutMs),
     };
     if (form) {
       const body = new URLSearchParams();
@@ -113,6 +125,30 @@ export class AtomgitClient {
     return (text ? JSON.parse(text) : null) as T;
   }
 
+  /**
+   * Reads every page of a list endpoint. The API pages everything (20 items by
+   * default), and a caller that stops at the first page silently misses the
+   * rest, so all list reads go through here.
+   */
+  private async list<T>(path: string, query: Query = {}, deadline = Infinity): Promise<T[]> {
+    const out: T[] = [];
+    for (let page = 1; ; page++) {
+      if (Date.now() >= deadline) {
+        throw new Error(`AtomGit GET ${path} 未在时限内读完（已读 ${page - 1} 页），下次继续`);
+      }
+      const raw =
+        (await this.request<T[]>("GET", path, { query: { ...query, page, per_page: PER_PAGE } })) ??
+        [];
+      if (raw.length === 0) return out;
+      // Exactly MAX_PAGES full pages is fine; anything after them is too much.
+      if (page > MAX_PAGES) {
+        throw new Error(`AtomGit GET ${path} 返回超过 ${MAX_PAGES * PER_PAGE} 条记录`);
+      }
+      out.push(...raw);
+      if (raw.length < PER_PAGE) return out;
+    }
+  }
+
   async getIssue(owner: string, repo: string, number: number): Promise<Issue> {
     return toIssue(await this.request("GET", `/repos/${owner}/${repo}/issues/${number}`));
   }
@@ -124,19 +160,20 @@ export class AtomgitClient {
       labels?: string[];
       state?: "open" | "closed" | "all";
       updatedAfter?: string;
-      page?: number;
+      /** Stop paging at this time (ms since epoch) with an error. */
+      deadline?: number;
     } = {},
   ): Promise<Issue[]> {
-    const raw = await this.request<unknown[]>("GET", `/repos/${owner}/${repo}/issues`, {
-      query: {
+    const raw = await this.list<unknown>(
+      `/repos/${owner}/${repo}/issues`,
+      {
         labels: opts.labels?.join(","),
         state: opts.state ?? "all",
         updated_after: opts.updatedAfter,
-        page: opts.page ?? 1,
-        per_page: 100,
       },
-    });
-    return (raw ?? []).map(toIssue);
+      opts.deadline,
+    );
+    return raw.map(toIssue);
   }
 
   /** GitCode puts the owner in the path and the repo in the form body. */
@@ -194,10 +231,8 @@ export class AtomgitClient {
   }
 
   async listMilestones(owner: string, repo: string): Promise<Milestone[]> {
-    const raw = await this.request<unknown[]>("GET", `/repos/${owner}/${repo}/milestones`, {
-      query: { state: "all", per_page: 100 },
-    });
-    return (raw ?? []).map(toMilestone);
+    const raw = await this.list<unknown>(`/repos/${owner}/${repo}/milestones`, { state: "all" });
+    return raw.map(toMilestone);
   }
 
   async createMilestone(
@@ -224,11 +259,8 @@ export class AtomgitClient {
   }
 
   async listHooks(owner: string, repo: string): Promise<Hook[]> {
-    const raw = await this.request<{ id: number; url: string }[]>(
-      "GET",
-      `/repos/${owner}/${repo}/hooks`,
-    );
-    return (raw ?? []).map((h) => ({ id: Number(h.id), url: String(h.url) }));
+    const raw = await this.list<{ id: number; url: string }>(`/repos/${owner}/${repo}/hooks`);
+    return raw.map((h) => ({ id: Number(h.id), url: String(h.url) }));
   }
 
   async createHook(owner: string, repo: string, input: { url: string; password: string }) {

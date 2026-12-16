@@ -1,13 +1,31 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  test,
+} from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { allocation, release, requirement, requirementEvent } from "@/db/schema";
+import { allocation, release, requirement, requirementEvent, syncState } from "@/db/schema";
 import { actorFor } from "@/server/actor";
 import { updateRelease } from "@/server/admin";
 import { createRequirement, transitionRequirement } from "@/server/requirements";
 import { FAKE_BOT_TOKEN, startFakeAtomgit } from "../../../scripts/fake-atomgit";
 import { requirementInput, resetData, seedWorld, type World } from "../../../test/fixtures";
-import { checkDelivery, reconcile, refreshIssue, registerWebhooks, syncRequirement } from "./sync";
+import type { AtomgitClient, Issue } from "./client";
+import {
+  atomgitClient,
+  checkDelivery,
+  reconcile,
+  reconcileRepo,
+  refreshIssue,
+  registerWebhooks,
+  syncRequirement,
+} from "./sync";
 
 let server: ReturnType<typeof startFakeAtomgit>;
 let base: string;
@@ -198,5 +216,125 @@ describe("registerWebhooks", () => {
       "atomgit-dev/platform",
       "atomgit-dev/security",
     ]);
+  });
+});
+
+describe("reconcile", () => {
+  test("one repo failing doesn't stop the others", async () => {
+    const { id } = await scheduled();
+    await syncRequirement(id);
+    const rows = await allocs(id);
+    const sec = rows.find((a) => a.issueRepo === "atomgit-dev/security")!;
+    const repo = rows.find((a) => a.issueRepo === "atomgit-dev/code-repo")!;
+    await closeIssue(sec.issueRepo!, sec.issueNumber!);
+    // A repo that can't be read, sorted ahead of the others.
+    await db.update(allocation).set({ issueRepo: "aaa-broken" }).where(eq(allocation.id, repo.id));
+
+    const result = await reconcile();
+    expect(result.errors.map((e) => e.repo)).toEqual(["aaa-broken"]);
+    expect(result.updated).toBe(1);
+    const [after] = await db.select().from(allocation).where(eq(allocation.id, sec.id));
+    expect(after.issueState).toBe("closed");
+  });
+});
+
+describe("reconcile deadline", () => {
+  afterEach(() => setSystemTime());
+
+  test("stops applying changes at the deadline and keeps the watermark", async () => {
+    const { id } = await scheduled("repo");
+    await syncRequirement(id);
+    const [a] = await allocs(id);
+    const t0 = Date.now();
+    setSystemTime(new Date(t0));
+    // The listing comes back after the deadline with a change to apply.
+    const slow = {
+      listIssues: async () => {
+        setSystemTime(new Date(t0 + 120_000));
+        return [{ number: a.issueNumber!, state: "closed", assignee: null } as Issue];
+      },
+    } as unknown as AtomgitClient;
+
+    await expect(
+      reconcileRepo(slow, a.issueRepo!, [{ a, teamName: "代码仓" }], t0 + 60_000),
+    ).rejects.toThrow("时限");
+    expect((await allocs(id))[0].issueState).toBe("open");
+    const [state] = await db.select().from(syncState).where(eq(syncState.repo, a.issueRepo!));
+    expect(state.lastReconciledAt).toBeNull();
+  });
+});
+
+describe("reconcile rotation", () => {
+  test("each run starts with the repo attempted longest ago, so every repo gets a turn", async () => {
+    const { id } = await scheduled();
+    await syncRequirement(id);
+    for (const a of await allocs(id)) await closeIssue(a.issueRepo!, a.issueNumber!);
+
+    // No budget: each run still reconciles one repo, the least recently tried.
+    const first = await reconcile({ budgetMs: 0 });
+    expect(first).toMatchObject({ repos: 2, reconciled: 1, deferred: 1, updated: 1 });
+    const second = await reconcile({ budgetMs: 0 });
+    expect(second).toMatchObject({ reconciled: 1, deferred: 1, updated: 1 });
+    expect((await allocs(id)).every((a) => a.issueState === "closed")).toBe(true);
+  });
+});
+
+describe("reading past the first page", () => {
+  test("reconcile sees an issue that is not among the 100 most recent", async () => {
+    const { id } = await scheduled("repo");
+    await syncRequirement(id);
+    const [a] = await allocs(id);
+    await closeIssue(a.issueRepo!, a.issueNumber!);
+    // 100 newer Curia issues push it onto the second page.
+    const client = atomgitClient();
+    for (let i = 0; i < 100; i++) {
+      await client.createIssue("atomgit-dev", {
+        repo: "code-repo",
+        title: `[CUR-X${i}] 其他需求`,
+        body: "",
+        labels: ["curia"],
+      });
+    }
+    await reconcile();
+    expect((await allocs(id))[0].issueState).toBe("closed");
+  });
+
+  test("adopts a release's milestone that is not on the first page", async () => {
+    const client = atomgitClient();
+    for (let i = 0; i < 100; i++) {
+      await client.createMilestone("atomgit-dev", "code-repo", {
+        title: `v0.${i}`,
+        dueOn: "2026-01-01",
+      });
+    }
+    await client.createMilestone("atomgit-dev", "code-repo", {
+      title: "v3.8",
+      dueOn: "2026-08-01",
+    });
+    const { id } = await scheduled("repo");
+    await syncRequirement(id);
+    const state = await fakeState();
+    const v38 = state.milestones.filter(
+      (m) => m.repo === "atomgit-dev/code-repo" && m.title === "v3.8",
+    );
+    expect(v38.map((m) => m.number)).toEqual([101]);
+    expect(state.issues.find((i) => i.repo === "atomgit-dev/code-repo")?.milestone).toBe(101);
+  });
+
+  test("finds its webhook after other hooks fill the first page of 100", async () => {
+    const client = atomgitClient();
+    for (let i = 0; i < 100; i++) {
+      await client.createHook("atomgit-dev", "code-repo", {
+        url: `https://ci.example.com/hook/${i}`,
+        password: "x",
+      });
+    }
+    await registerWebhooks();
+    const again = await registerWebhooks();
+    expect(again.every((r) => !r.created)).toBe(true);
+    const ours = (await fakeState()).hooks.filter(
+      (h) => h.repo === "atomgit-dev/code-repo" && !h.url.startsWith("https://ci."),
+    );
+    expect(ours).toHaveLength(1);
   });
 });

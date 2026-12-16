@@ -8,6 +8,27 @@
       "when": 1797061614555,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797392297460,
+      "tag": "0001_red_human_cannonball",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797400411197,
+      "tag": "0002_complex_the_santerians",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797404974548,
+      "tag": "0003_far_red_skull",
+      "breakpoints": true
     }
   ]
 }

@@ -362,15 +362,19 @@ export const job = pgTable(
     id: id(),
     kind: text("kind").notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
-    /** Enqueueing the same key twice is a no-op while the first is unfinished. */
+    /** One row per key: enqueueing it again re-arms the job instead of adding a row. */
     dedupeKey: text("dedupe_key").unique(),
     status: text("status")
       .$type<"pending" | "running" | "done" | "failed">()
       .default("pending")
       .notNull(),
     attempts: integer("attempts").default(0).notNull(),
+    /** Enqueued again while running: run once more when this run ends. */
+    rerun: boolean("rerun").default(false).notNull(),
     runAfter: timestamp("run_after", { withTimezone: true }).defaultNow().notNull(),
     lockedAt: timestamp("locked_at", { withTimezone: true }),
+    /** Fresh for every claim: only the run holding it may record the outcome. */
+    claimToken: text("claim_token"),
     lastError: text("last_error"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -391,7 +395,10 @@ export const webhookDelivery = pgTable("webhook_delivery", {
 /** Per-repo watermark for the reconcile cron (`updated_after`). */
 export const syncState = pgTable("sync_state", {
   repo: text("repo").primaryKey(),
-  lastReconciledAt: timestamp("last_reconciled_at", { withTimezone: true }).notNull(),
+  /** Watermark: issues updated after this have not been read yet. Null until a run succeeds. */
+  lastReconciledAt: timestamp("last_reconciled_at", { withTimezone: true }),
+  /** When a run last started on this repo, successful or not; reconcile goes oldest first. */
+  lastAttemptedAt: timestamp("last_attempted_at", { withTimezone: true }),
 });
 
 export const notification = pgTable(

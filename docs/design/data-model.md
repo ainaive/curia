@@ -75,17 +75,17 @@ The `requirement` row holds:
 | `release`           | A version. `name` (e.g. `v3.8`) is also the AtomGit milestone title; it has a `release_date` and a `status` of `planning`, `frozen` or `released`. Only `released` blocks scheduling                                                                                                         |
 | `release_milestone` | AtomGit milestones are per repo, so one release maps to one milestone per repo, keyed by `(release_id, repo)`                                                                                                                                                                                |
 | `allocation`        | One dev team's share of a scheduled requirement: `effort` (person-weeks), `is_primary`, `active`, and its child issue (`issue_repo`, `issue_number`, `issue_url`, `issue_state` of `pending`, `open` or `closed`, `issue_assignee`, `synced_at`). Unique per `(requirement_id, dev_team_id)` |
-| `sync_state`        | Per-repo `last_reconciled_at` watermark for the reconcile cron                                                                                                                                                                                                                               |
+| `sync_state`        | Per repo: the `last_reconciled_at` watermark for the reconcile cron, and `last_attempted_at`, which orders the repos                                                                                                                                                                         |
 | `webhook_delivery`  | A log of received AtomGit webhooks, with the shared secret stripped from the payload                                                                                                                                                                                                         |
 
 ### Import, jobs and notifications
 
-| Table              | Purpose                                                                                                                                                     |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `import_job`       | Excel wizard state: `header`, `mapping` and `rows` as jsonb; `status` is `mapping`, `review` or `done`; `result` holds the counts. A refresh loses nothing  |
-| `mapping_template` | One saved column and value mapping per team, keyed by header text so it survives reordered columns                                                          |
-| `job`              | The outbox: `kind`, `payload`, unique `dedupe_key`, `status` (`pending`, `running`, `done` or `failed`), `attempts`, `run_after`, `locked_at`, `last_error` |
-| `notification`     | In-app notifications: `kind`, `title`, `body`, `read_at`. Indexed on `(user_id, read_at)` for the unread badge                                              |
+| Table              | Purpose                                                                                                                                                                             |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `import_job`       | Excel wizard state: `header`, `mapping` and `rows` as jsonb; `status` is `mapping`, `review` or `done`; `result` holds the counts. A refresh loses nothing                          |
+| `mapping_template` | One saved column and value mapping per team, keyed by header text so it survives reordered columns                                                                                  |
+| `job`              | The outbox: `kind`, `payload`, unique `dedupe_key`, `status` (`pending`, `running`, `done` or `failed`), `attempts`, `rerun`, `run_after`, `locked_at`, `claim_token`, `last_error` |
+| `notification`     | In-app notifications: `kind`, `title`, `body`, `read_at`. Indexed on `(user_id, read_at)` for the unread badge                                                                      |
 
 ## Conventions
 

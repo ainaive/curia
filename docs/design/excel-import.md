@@ -52,6 +52,14 @@ The user maps each column to a Curia field, or to 不导入. The rules:
 The 保存为本团队映射模板 checkbox (on by default) upserts the team's template, keyed by header
 text so that reordered columns still match.
 
+Coming back to change which column feeds which field clears every row's 合并两行 and +1 decision,
+because the new titles can match different rows or requirements. Skips and 仍然导入 stay, as do
+decisions when only value mappings change.
+
+Row edits and mapping saves both rewrite the job's JSON, so each runs in a transaction that locks
+the `import_job` row (`FOR UPDATE`). Saves from two tabs queue instead of one overwriting the
+other with an older copy.
+
 ### 3 · Preview and validation
 
 `validateRows()` checks every row and gives it one outcome: `ok`, `error`, `duplicate` or `skip`.
@@ -80,9 +88,10 @@ when any duplicate is unresolved, or when no rows are valid. In one transaction 
   the liaison's row-by-row look, and bulk confirm makes that cheap
   ([ADR 0018](../adr/0018-confirmation-bypass.md));
 - writes an `import` history event and adds the submitter and the importer as watchers;
-- appends merged rows to the surviving row's description. Only an imported row takes them: if
-  the row they were merged into still has an error or was skipped, they are dropped with it, and
-  nothing stops the commit (a tracked follow-up);
+- appends merged rows to the surviving row's description. Only an imported row can take them,
+  so `validateRows()` sends a merged row back to `duplicate` when its twin won't be imported (an
+  error, a skip, a +1 or another merge) or when it no longer has a twin (a remapped column
+  changed the titles). The commit refuses with the row numbers until it is resolved;
 - for rows resolved as +1, adds a `plus_one` and a comment on the existing requirement;
 - notifies each affected team's liaisons once, excluding the importer;
 - marks the job `done` with `{ imported, skipped, plusOnes }`.

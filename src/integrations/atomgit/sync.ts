@@ -275,12 +275,28 @@ async function applyIssueState(a: typeof allocation.$inferSelect, teamName: stri
   }
 }
 
+/** How long one repo may keep listing or applying past reconcile's budget before it is cut off. */
+const LISTING_GRACE_MS = 60_000;
+
 /**
  * Catches up on anything webhooks missed: per repo, re-reads Curia issues
  * updated since the last run, and re-queues requirements whose issues are
  * still missing.
+ *
+ * Repos go in order of their last attempt, oldest (or never tried) first,
+ * so a run that stops early is picked up by the next. A run always starts
+ * at least one repo, and starts no other after `budgetMs`; a repo still
+ * listing or applying changes LISTING_GRACE_MS after that is cut off. A repo that fails is
+ * reported and keeps its watermark, and the others carry on.
  */
-export async function reconcile(): Promise<{ repos: number; updated: number }> {
+export async function reconcile({ budgetMs = Infinity }: { budgetMs?: number } = {}): Promise<{
+  repos: number;
+  reconciled: number;
+  deferred: number;
+  updated: number;
+  errors: { repo: string; error: string }[];
+}> {
+  const deadline = Date.now() + budgetMs;
   const client = atomgitClient();
   const rows = await db
     .select({ a: allocation, teamName: devTeam.name })
@@ -294,31 +310,68 @@ export async function reconcile(): Promise<{ repos: number; updated: number }> {
     list.push(r);
     byRepo.set(r.a.issueRepo!, list);
   }
+  const lastTried = new Map(
+    (await db.select().from(syncState)).map((s) => [s.repo, s.lastAttemptedAt?.getTime() ?? 0]),
+  );
+  const order = [...byRepo.keys()].sort(
+    (a, b) => (lastTried.get(a) ?? 0) - (lastTried.get(b) ?? 0) || a.localeCompare(b),
+  );
 
+  let reconciled = 0;
   let updated = 0;
-  for (const [repo, list] of byRepo) {
-    const startedAt = new Date();
-    const [state] = await db.select().from(syncState).where(eq(syncState.repo, repo));
-    const [owner, name] = splitRepo(repo);
-    const issues = await client.listIssues(owner, name, {
-      labels: ["curia"],
-      state: "all",
-      updatedAfter: state?.lastReconciledAt.toISOString(),
-    });
-    const byNumber = new Map(issues.map((i) => [i.number, i]));
-    for (const r of list) {
-      const issue = byNumber.get(r.a.issueNumber!);
-      if (issue && issue.state !== r.a.issueState) {
-        await applyIssueState(r.a, r.teamName, issue);
-        updated++;
-      }
+  const errors: { repo: string; error: string }[] = [];
+  for (const repo of order) {
+    if (reconciled + errors.length > 0 && Date.now() >= deadline) break;
+    try {
+      updated += await reconcileRepo(client, repo, byRepo.get(repo)!, deadline + LISTING_GRACE_MS);
+      reconciled++;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[reconcile] ${repo} failed: ${message}`);
+      errors.push({ repo, error: message });
     }
-    await db
-      .insert(syncState)
-      .values({ repo, lastReconciledAt: startedAt })
-      .onConflictDoUpdate({ target: syncState.repo, set: { lastReconciledAt: startedAt } });
   }
-  return { repos: byRepo.size, updated };
+  const deferred = order.length - reconciled - errors.length;
+  return { repos: order.length, reconciled, deferred, updated, errors };
+}
+
+/** One repo's reconcile step; exported for tests. */
+export async function reconcileRepo(
+  client: AtomgitClient,
+  repo: string,
+  list: { a: typeof allocation.$inferSelect; teamName: string }[],
+  deadline: number,
+): Promise<number> {
+  const startedAt = new Date();
+  // Recorded first, so a failing or slow repo goes to the back of the queue.
+  const [state] = await db
+    .insert(syncState)
+    .values({ repo, lastAttemptedAt: startedAt })
+    .onConflictDoUpdate({ target: syncState.repo, set: { lastAttemptedAt: startedAt } })
+    .returning();
+  const [owner, name] = splitRepo(repo);
+  const issues = await client.listIssues(owner, name, {
+    labels: ["curia"],
+    state: "all",
+    updatedAfter: state.lastReconciledAt?.toISOString(),
+    deadline,
+  });
+  const byNumber = new Map(issues.map((i) => [i.number, i]));
+  let updated = 0;
+  for (const r of list) {
+    const issue = byNumber.get(r.a.issueNumber!);
+    if (issue && issue.state !== r.a.issueState) {
+      // Applying is bounded too. Stopping here keeps the watermark, and the
+      // next run skips what was already applied, since those states match.
+      if (Date.now() >= deadline) {
+        throw new Error(`${repo} 的 Issue 状态未在时限内处理完（已处理 ${updated} 个），下次继续`);
+      }
+      await applyIssueState(r.a, r.teamName, issue);
+      updated++;
+    }
+  }
+  await db.update(syncState).set({ lastReconciledAt: startedAt }).where(eq(syncState.repo, repo));
+  return updated;
 }
 
 /** Requirement ids that are scheduled but still have an issue to create. */

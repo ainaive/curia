@@ -18,7 +18,7 @@ import {
 } from "@/server/admin";
 import { db } from "@/db";
 import { job } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { clearDemoData, seedDemoData } from "@/server/demo";
 import { drainJobs } from "@/server/jobs";
 import "@/server/job-handlers";
@@ -114,7 +114,7 @@ export async function retryJobsAction(): Promise<ActionResult> {
   await requireAdmin();
   await db
     .update(job)
-    .set({ status: "pending", attempts: 0, runAfter: new Date() })
+    .set({ status: "pending", attempts: 0, runAfter: sql`now()` })
     .where(eq(job.status, "failed"));
   const { done, failed } = await drainJobs(50);
   revalidatePath("/", "layout");

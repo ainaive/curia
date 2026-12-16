@@ -38,5 +38,12 @@ service and a vendor.
   for its retry. A faster schedule or an external scheduler fixes that.
 - Every module that drains jobs must import `src/server/job-handlers.ts` to register the
   handlers.
-- A dedupe-key enqueue that arrives while the job is `running` does not re-arm it. See
-  [background-jobs.md](../design/background-jobs.md#known-limit).
+- Update (2026-12-16): 立即同步 drained the 5 oldest due jobs, which with a backlog didn't
+  include its own. It now runs only that requirement's job (`runJobNow()`).
+- Update (2026-12-16): drains claimed a whole batch at once, so a job's lock could go stale while
+  it waited behind the others. They now claim one job at a time, AtomGit requests time out after
+  30 s, and a run that lost its lock can't overwrite the result of the run that took over. Two
+  runs can still overlap if one handler runs past 5 minutes.
+- Update (2026-12-16): a dedupe-key enqueue that arrived while the job was `running` used to be
+  lost when the run ended. It now sets `rerun`, and the job runs once more
+  ([background-jobs.md](../design/background-jobs.md)).

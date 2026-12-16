@@ -373,7 +373,27 @@ export function validateRows(
       v.outcome = "duplicate";
     else v.outcome = "ok";
   }
+  // A merged row's content lands only in an imported twin. If its twin won't
+  // be imported, or it no longer has one (a remapped column changed the
+  // titles), it needs a decision again. Twins come earlier in the file, so
+  // one pass also catches a merge into a row that was itself merged away.
+  const byNumber = new Map(validated.map((v) => [v.rowNumber, v]));
+  for (const v of validated) {
+    if (v.resolution !== "merge") continue;
+    const twin = v.fileDuplicateOf ? byNumber.get(v.fileDuplicateOf) : undefined;
+    if (twin?.outcome !== "ok") v.outcome = "duplicate";
+  }
   return validated;
+}
+
+/**
+ * Rows resolved as merges whose content would be lost, as `[row, twin]`
+ * pairs; the twin is null when the row no longer duplicates any row.
+ */
+export function orphanedMerges(validated: ValidatedRow[]): [number, number | null][] {
+  return validated
+    .filter((v) => v.resolution === "merge" && v.outcome === "duplicate")
+    .map((v) => [v.rowNumber, v.fileDuplicateOf]);
 }
 
 /** Distinct raw values in a mapped column that can't be recognised (the value-mapping step). */

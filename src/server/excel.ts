@@ -97,15 +97,23 @@ export async function buildErrorReport(
   ws.addRow(["行号", ...header, "问题"]);
   const byRow = new Map(rows.map((r) => [r.rowNumber, r]));
   for (const v of validated) {
-    const problems = [
-      ...v.errors.map((e) => e.message),
-      ...(v.outcome === "duplicate" && v.duplicate
-        ? [`与 ${v.duplicate.code} ${v.duplicate.title} 相似 ${v.duplicate.score}%`]
-        : []),
-      ...(v.outcome === "duplicate" && v.fileDuplicateOf
-        ? [`与本文件第 ${v.fileDuplicateOf} 行重复`]
-        : []),
-    ];
+    // A merge held back because its twin won't be imported (or is gone).
+    const orphaned = v.resolution === "merge" && v.outcome === "duplicate";
+    const problems = orphaned
+      ? [
+          v.fileDuplicateOf
+            ? `要并入的第 ${v.fileDuplicateOf} 行不会导入`
+            : "已选择合并，但已不再与其他行重复",
+        ]
+      : [
+          ...v.errors.map((e) => e.message),
+          ...(v.outcome === "duplicate" && v.duplicate
+            ? [`与 ${v.duplicate.code} ${v.duplicate.title} 相似 ${v.duplicate.score}%`]
+            : []),
+          ...(v.outcome === "duplicate" && v.fileDuplicateOf
+            ? [`与本文件第 ${v.fileDuplicateOf} 行重复`]
+            : []),
+        ];
     if (problems.length === 0) continue;
     ws.addRow([v.rowNumber, ...(byRow.get(v.rowNumber)?.cells ?? []), problems.join("；")]);
   }

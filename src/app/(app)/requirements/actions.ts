@@ -8,7 +8,7 @@ import type { Action, AllocationInput } from "@/domain/workflow";
 import { requireUser } from "@/lib/auth/session";
 import { actorFor, ServiceError } from "@/server/actor";
 import { findRequirementIdByCode, similarityCandidates } from "@/server/queries";
-import { drainJobs, enqueueJob } from "@/server/jobs";
+import { enqueueJob, runJobNow, type RunNowResult } from "@/server/jobs";
 import "@/server/job-handlers";
 import { db } from "@/db";
 import { isBlobUrl } from "@/storage/blob";
@@ -259,14 +259,21 @@ export async function addAttachmentAction(input: {
   return { ok: true };
 }
 
-/** RAT/admin: push this requirement to AtomGit now instead of waiting for the queue. */
+const SYNC_NOW_RESULT: Record<RunNowResult, FormState> = {
+  done: { ok: true, message: "已与 AtomGit 同步" },
+  busy: { ok: true, message: "已有同步正在进行，你的改动会包含在内，请稍后刷新查看结果" },
+  queued: { ok: true, message: "已加入同步队列，稍后会自动同步" },
+  retrying: { ok: false, message: "同步失败，已加入重试队列" },
+  failed: { ok: false, message: "同步失败，已停止重试，请管理员在「系统设置」中查看错误" },
+};
+
+/** RAT/admin: run this requirement's AtomGit sync now, ahead of the queue. */
 export async function syncNowAction(requirementId: string): Promise<FormState> {
   const user = await requireUser();
   if (!userIsRat(user) && !userIsAdmin(user)) return { ok: false, message: "没有权限" };
-  await enqueueJob(db, "atomgit.sync", { requirementId }, `atomgit.sync:${requirementId}`);
-  const { failed } = await drainJobs(5);
+  const key = `atomgit.sync:${requirementId}`;
+  await enqueueJob(db, "atomgit.sync", { requirementId }, key);
+  const result = await runJobNow(key);
   refreshAll();
-  return failed > 0
-    ? { ok: false, message: "同步失败，已加入重试队列" }
-    : { ok: true, message: "已与 AtomGit 同步" };
+  return SYNC_NOW_RESULT[result];
 }
