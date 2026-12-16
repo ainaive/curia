@@ -59,7 +59,7 @@
 
 点 **为开发团队仓库注册 Webhook**，Curia 会在每个启用的开发团队仓库（以及汇总仓库）上注册 Webhook，只订阅 Issue 事件，已注册的仓库会跳过。完成后显示「已检查 N 个仓库，新注册 M 个 Webhook」。提示「ATOMGIT_WEBHOOK_SECRET 未配置」时，需要先在部署中配置 Webhook 密钥。
 
-Webhook 让 AtomGit 上 Issue 的关闭很快反映到 Curia。没有 Webhook 时，Curia 通常也会在每天的定时同步中更新；个别需求没有更新时，可以在需求详情页点 **立即同步**。
+Webhook 让 AtomGit 上 Issue 的关闭很快反映到 Curia。没有 Webhook 时，Curia 通常也会在每天的定时同步中更新。定时同步每次在每个仓库最多读取 100 个有变化的 Issue，变化更多时会漏掉一部分，之后的定时同步也不会补上；个别需求没有更新时，可以在需求详情页点 **立即同步**，再看一下状态是否已更新。
 
 ### 同步任务
 

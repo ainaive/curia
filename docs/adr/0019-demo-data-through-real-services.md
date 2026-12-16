@@ -31,6 +31,8 @@ that can sign in. People still want to click through a populated Curia on the li
   wrote them. It then removes the demo teams, the demo people and the demo releases nothing real
   is scheduled into, and recounts +1s on real requirements that demo duplicates were merged into.
   Stored files are deleted after the commit, and only those that no surviving attachment uses.
+  This is best effort: a failed Blob delete is logged, the clear still succeeds, and the files
+  stay in the store, unreachable.
   If no requirements remain, numbering restarts at CUR-0001.
 
 ## Consequences
