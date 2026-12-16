@@ -165,6 +165,29 @@ describe("import flow", () => {
     expect(row11?.cells.at(-1)).toBe("要并入的第 9 行不会导入");
   });
 
+  test("concurrent row edits and mapping saves don't overwrite each other", async () => {
+    const id = await startJob();
+    const { job } = await getImportReview(w.liaison, id);
+    const edits = [2, 3, 5, 7, 8, 10].map((n) =>
+      updateRow(w.liaison, id, n, { overrides: { description: `改过第 ${n} 行` } }),
+    );
+    const mapping = updateMapping(
+      w.liaison,
+      id,
+      { ...job.mapping, values: { team: { 支付组: w.pay } } },
+      false,
+    );
+    await Promise.all([...edits, mapping]);
+
+    const after = (await getImportReview(w.liaison, id)).job;
+    expect(after.mapping.values).toEqual({ team: { 支付组: w.pay } });
+    for (const n of [2, 3, 5, 7, 8, 10]) {
+      expect(after.rows.find((r) => r.rowNumber === n)?.overrides?.description).toBe(
+        `改过第 ${n} 行`,
+      );
+    }
+  });
+
   test("a saved template is applied to the next upload", async () => {
     const first = await startJob();
     const review = await getImportReview(w.liaison, first);

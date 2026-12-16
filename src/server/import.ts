@@ -9,7 +9,7 @@
  */
 import ExcelJS from "exceljs";
 import { and, desc, eq, notInArray } from "drizzle-orm";
-import { db } from "@/db";
+import { db, type Executor } from "@/db";
 import {
   comment,
   importJob,
@@ -99,8 +99,9 @@ function allowedTeamIds(u: ServiceUser, allTeamIds: string[]): Set<string> {
   return new Set(userIsAdmin(u) ? allTeamIds : u.teams.filter((t) => t.isLiaison).map((t) => t.id));
 }
 
-async function loadJob(u: ServiceUser, id: string) {
-  const [job] = await db.select().from(importJob).where(eq(importJob.id, id));
+async function loadJob(u: ServiceUser, id: string, tx: Executor = db, lock = false) {
+  const query = tx.select().from(importJob).where(eq(importJob.id, id));
+  const [job] = await (lock ? query.for("update") : query);
   if (!job) throw new ServiceError("导入任务不存在");
   if (!userIsAdmin(u) && job.createdById !== u.id)
     throw new ServiceError("只能查看自己创建的导入任务");
@@ -195,20 +196,24 @@ export async function updateMapping(
   mapping: ImportMappingInput,
   saveTemplate: boolean,
 ) {
-  const job = await loadJob(u, id);
-  if (job.status === "done") throw new ServiceError("该导入已完成");
-  // A different column layout can change which rows are duplicates of
-  // which, so a saved merge or +1 could silently apply to another row or
-  // requirement. Those rows go back to needing a decision.
-  const remapped = JSON.stringify(mapping.columns) !== JSON.stringify(job.mapping.columns);
-  const rows = remapped
-    ? job.rows.map((r) =>
-        r.resolution === "merge" || r.resolution === "plus_one"
-          ? { ...r, resolution: undefined }
-          : r,
-      )
-    : job.rows;
-  await db.update(importJob).set({ mapping, rows, status: "review" }).where(eq(importJob.id, id));
+  // Locked, like updateRow: both rewrite the job's JSON, and without the lock
+  // one save could overwrite the other's change with an older copy.
+  const job = await db.transaction(async (tx) => {
+    const job = await loadJob(u, id, tx, true);
+    if (job.status === "done") throw new ServiceError("该导入已完成");
+    // A different column layout can change which rows are duplicates of
+    // which, so a saved merge or +1 could silently apply to another row or
+    // requirement. Those rows go back to needing a decision.
+    const remapped = JSON.stringify(mapping.columns) !== JSON.stringify(job.mapping.columns);
+    const rows = job.rows.map((r) =>
+      r.resolution === "merge" || r.resolution === "plus_one" ? { ...r, resolution: undefined } : r,
+    );
+    await tx
+      .update(importJob)
+      .set({ mapping, status: "review", ...(remapped ? { rows } : {}) })
+      .where(eq(importJob.id, id));
+    return job;
+  });
   if (saveTemplate) {
     const headers: Record<string, ImportField> = {};
     for (const [i, field] of Object.entries(mapping.columns)) {
@@ -231,19 +236,21 @@ export async function updateRow(
   rowNumber: number,
   patch: { overrides?: RowInput["overrides"]; resolution?: RowInput["resolution"] | null },
 ) {
-  const job = await loadJob(u, id);
-  if (job.status === "done") throw new ServiceError("该导入已完成");
-  const rows = job.rows.map((r) =>
-    r.rowNumber === rowNumber
-      ? {
-          ...r,
-          overrides: { ...r.overrides, ...patch.overrides },
-          // null clears an earlier choice ("撤销"); undefined keeps it.
-          resolution: patch.resolution === null ? undefined : (patch.resolution ?? r.resolution),
-        }
-      : r,
-  );
-  await db.update(importJob).set({ rows }).where(eq(importJob.id, id));
+  await db.transaction(async (tx) => {
+    const job = await loadJob(u, id, tx, true);
+    if (job.status === "done") throw new ServiceError("该导入已完成");
+    const rows = job.rows.map((r) =>
+      r.rowNumber === rowNumber
+        ? {
+            ...r,
+            overrides: { ...r.overrides, ...patch.overrides },
+            // null clears an earlier choice ("撤销"); undefined keeps it.
+            resolution: patch.resolution === null ? undefined : (patch.resolution ?? r.resolution),
+          }
+        : r,
+    );
+    await tx.update(importJob).set({ rows }).where(eq(importJob.id, id));
+  });
 }
 
 /** Creates requirements for importable rows, +1s for rows resolved as duplicates. */

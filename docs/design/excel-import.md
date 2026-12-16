@@ -56,6 +56,10 @@ Coming back to change which column feeds which field clears every row's 合并�
 because the new titles can match different rows or requirements. Skips and 仍然导入 stay, as do
 decisions when only value mappings change.
 
+Row edits and mapping saves both rewrite the job's JSON, so each runs in a transaction that locks
+the `import_job` row (`FOR UPDATE`). Saves from two tabs queue instead of one overwriting the
+other with an older copy.
+
 ### 3 · Preview and validation
 
 `validateRows()` checks every row and gives it one outcome: `ok`, `error`, `duplicate` or `skip`.
