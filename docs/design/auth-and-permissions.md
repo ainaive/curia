@@ -116,7 +116,7 @@ not in the org, so it is refused whenever an org is configured.
 | Capability                                     | Submitter                                            | Liaison (own team)     | RAT / chair                           | Admin                  |
 | ---------------------------------------------- | ---------------------------------------------------- | ---------------------- | ------------------------------------- | ---------------------- |
 | Read requirements (not others' unsubmitted)    | ✓                                                    | ✓                      | ✓                                     | ✓                      |
-| Submit for own teams                           | ✓                                                    | ✓ (skips confirmation) | ✓                                     | ✓                      |
+| Submit for own teams                           | ✓                                                    | ✓ (skips confirmation) | ✓ (skips confirmation)                | ✓ (skips confirmation) |
 | Submit for any team, with 代谁提交             |                                                      |                        | ✓ (skips confirmation)                | ✓ (skips confirmation) |
 | Edit content                                   | own, while draft / submitted / returned / needs_info |                        | ✓ (not draft / withdrawn / duplicate) | ✓ (same)               |
 | Withdraw, appeal (once)                        | own                                                  |                        |                                       |                        |

@@ -41,20 +41,20 @@ stateDiagram-v2
   duplicate --> [*]
 ```
 
-| Status           | Label        | Closed | Notes                                                     |
-| ---------------- | ------------ | ------ | --------------------------------------------------------- |
-| `draft`          | 草稿         |        | Only the author can see it, and comments notify no one    |
-| `submitted`      | 待接口人确认 |        | Waiting for the requesting team's liaison                 |
-| `returned`       | 已退回       |        | The liaison sent it back with a reason                    |
-| `pending_review` | 待评审       |        | In the RAT pool                                           |
-| `needs_info`     | 待澄清       |        | The RAT asked the submitter for more information          |
-| `deferred`       | 暂缓         |        | Has a review date (`deferred_until`); the cron resumes it |
-| `accepted`       | 已接受       |        | Has a confirmed priority; shown as 待排期 until scheduled |
-| `rejected`       | 已拒绝       | yes    | The submitter may appeal once                             |
-| `scheduled`      | 已排期       |        | In a release, with one allocation per dev team            |
-| `delivered`      | 已交付       | yes    | Set by the system, never by a person                      |
-| `withdrawn`      | 已撤回       | yes    | Withdrawn by the submitter; private if never submitted    |
-| `duplicate`      | 重复         | yes    | Points at the original via `duplicate_of_id`              |
+| Status           | Label        | Closed | Notes                                                         |
+| ---------------- | ------------ | ------ | ------------------------------------------------------------- |
+| `draft`          | 草稿         |        | Only the author can see it, and comments notify no one        |
+| `submitted`      | 待接口人确认 |        | Waiting for the requesting team's liaison                     |
+| `returned`       | 已退回       |        | The liaison sent it back with a reason                        |
+| `pending_review` | 待评审       |        | In the RAT pool                                               |
+| `needs_info`     | 待澄清       |        | The RAT asked the submitter for more information              |
+| `deferred`       | 暂缓         |        | Has a review date (`deferred_until`); the cron resumes it     |
+| `accepted`       | 已接受       |        | Has a confirmed priority; shown as 待排期 until scheduled     |
+| `rejected`       | 已拒绝       | yes    | The submitter may appeal once                                 |
+| `scheduled`      | 已排期       |        | In a release, with one allocation per dev team                |
+| `delivered`      | 已交付       | yes    | Set by the system, never by a person                          |
+| `withdrawn`      | 已撤回       | yes    | By the submitter; if never submitted, the `draft` rules apply |
+| `duplicate`      | 重复         | yes    | Points at the original via `duplicate_of_id`                  |
 
 "Closed" is `CLOSED_STATUSES` in `src/domain/model.ts`. Closed requirements never count as
 overdue.
