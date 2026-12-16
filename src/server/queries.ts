@@ -444,12 +444,17 @@ export async function liaisonNamesByTeam(teamIds: string[]) {
   return out;
 }
 
+/**
+ * A submitted requirement's id from its code (the duplicate dialog). A code
+ * that was never submitted is private, so it isn't found, just like a code
+ * that doesn't exist.
+ */
 export async function findRequirementIdByCode(code: string): Promise<string | null> {
   const seq = parseRequirementCode(code);
   if (seq === null) return null;
   const [row] = await db
     .select({ id: requirement.id })
     .from(requirement)
-    .where(eq(requirement.seq, seq));
+    .where(and(eq(requirement.seq, seq), isNotNull(requirement.submittedAt)));
   return row?.id ?? null;
 }

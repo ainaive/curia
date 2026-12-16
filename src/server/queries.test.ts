@@ -12,7 +12,13 @@ import {
 } from "@/db/schema";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import { actorFor } from "./actor";
-import { getAttachment, getRequirementByCode, listRequirements, parseListFilters } from "./queries";
+import {
+  findRequirementIdByCode,
+  getAttachment,
+  getRequirementByCode,
+  listRequirements,
+  parseListFilters,
+} from "./queries";
 import {
   addAttachment,
   addComment,
@@ -144,6 +150,14 @@ describe("someone else's never-submitted requirement", () => {
 
     await addComment(w.submitter, d.id, "自己的备注");
     expect(await db.select().from(comment)).toHaveLength(1);
+  });
+
+  test("isn't found by its code, just like a code that doesn't exist", async () => {
+    const d = await draftOf(w.outsider);
+    const r = await createRequirement(w.submitter, requirementInput(w.pay), { submit: true });
+    expect(await findRequirementIdByCode(d.code)).toBeNull();
+    expect(await findRequirementIdByCode("CUR-9999")).toBeNull();
+    expect(await findRequirementIdByCode(r.code)).toBe(r.id);
   });
 
   test("can't be chosen as the original of a duplicate", async () => {
