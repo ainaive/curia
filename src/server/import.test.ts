@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { mappingTemplate, plusOne, requirement, requirementEvent } from "@/db/schema";
 import { buildSampleWorkbook } from "../../test/sample-import";
+import { buildErrorReport } from "./excel";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import {
   createImportJob,
@@ -152,6 +153,16 @@ describe("import flow", () => {
     expect(rows.filter((r) => r.resolution).map((r) => [r.rowNumber, r.resolution])).toEqual([
       [6, "skip"],
     ]);
+  });
+
+  test("the error report explains rows held back by an orphaned merge", async () => {
+    const id = await startJob();
+    await updateRow(w.liaison, id, 11, { resolution: "merge" });
+    await updateRow(w.liaison, id, 9, { resolution: "skip" });
+    const { job, validated } = await getImportReview(w.liaison, id);
+    const report = await parseWorkbook(await buildErrorReport(job.header, job.rows, validated));
+    const row11 = report.sheet.rows.find((r) => r.cells[0] === "11");
+    expect(row11?.cells.at(-1)).toBe("要并入的第 9 行不会导入");
   });
 
   test("a saved template is applied to the next upload", async () => {
