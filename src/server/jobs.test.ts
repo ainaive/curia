@@ -213,8 +213,28 @@ describe("runJobNow", () => {
       throw new Error("AtomGit 502");
     });
     await enqueueJob(db, "test.now-fail", {}, "nf");
-    expect(await runJobNow("nf")).toBe("failed");
+    expect(await runJobNow("nf")).toBe("retrying");
     expect((await row("nf")).status).toBe("pending");
+  });
+
+  test("reports a failed last attempt as failed, not as a retry", async () => {
+    registerJobHandler("test.now-last", async () => {
+      throw new Error("AtomGit 502");
+    });
+    await enqueueJob(db, "test.now-last", {}, "nl");
+    await db.update(job).set({ attempts: 7 }).where(eq(job.dedupeKey, "nl"));
+    expect(await runJobNow("nl")).toBe("failed");
+    expect((await row("nl")).status).toBe("failed");
+  });
+
+  test("reports a retry waiting on its backoff as retrying, not busy", async () => {
+    registerJobHandler("test.now-backoff", async () => {});
+    await enqueueJob(db, "test.now-backoff", {}, "nw");
+    await db
+      .update(job)
+      .set({ runAfter: sql`now() + interval '1 hour'`, lastError: "AtomGit 502" })
+      .where(eq(job.dedupeKey, "nw"));
+    expect(await runJobNow("nw")).toBe("retrying");
   });
 
   test("reports busy while another drain runs it, and that drain runs it again", async () => {

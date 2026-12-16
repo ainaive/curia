@@ -193,24 +193,33 @@ export async function drainJobs(
 }
 
 /**
- * Runs the job with this dedupe key now, ahead of the queue (立即同步). The
- * caller enqueues it first, which makes it due. "busy" means another drain
- * is running it: that enqueue marked it to rerun, and that drain runs it
- * again as soon as the current run ends.
+ * Where a job stands after runJobNow: finished, failed with a retry
+ * scheduled, failed for good, running in another drain (which reruns it
+ * when its run ends), or pending for the next drain.
  */
-export async function runJobNow(dedupeKey: string): Promise<"done" | "failed" | "busy"> {
+export type RunNowResult = "done" | "retrying" | "failed" | "busy" | "queued";
+
+/**
+ * Runs the job with this dedupe key now, ahead of the queue (立即同步). The
+ * caller enqueues it first, which makes it due. The result is read from the
+ * row afterwards, so it reports where the job stands, not what this call
+ * attempted: another drain may be running it, or may have just finished it.
+ */
+export async function runJobNow(dedupeKey: string): Promise<RunNowResult> {
   const claimed = await claimOne(eq(job.dedupeKey, dedupeKey));
-  if (claimed) {
-    const tally = { done: 0, failed: 0 };
-    await runClaimed(claimed, tally, Date.now() + 60_000);
-    return tally.failed > 0 ? "failed" : "done";
-  }
-  // Not claimable: running elsewhere, or a drain finished it in the meantime.
+  if (claimed) await runClaimed(claimed, { done: 0, failed: 0 }, Date.now() + 60_000);
   const [current] = await db
-    .select({ status: job.status })
+    .select({ status: job.status, lastError: job.lastError })
     .from(job)
     .where(eq(job.dedupeKey, dedupeKey));
-  if (current?.status === "done") return "done";
-  if (current?.status === "failed") return "failed";
-  return "busy";
+  switch (current?.status) {
+    case "done":
+      return "done";
+    case "failed":
+      return "failed";
+    case "running":
+      return "busy";
+    default:
+      return current?.lastError ? "retrying" : "queued";
+  }
 }
