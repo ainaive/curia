@@ -130,9 +130,12 @@ export class AtomgitClient {
    * default), and a caller that stops at the first page silently misses the
    * rest, so all list reads go through here.
    */
-  private async list<T>(path: string, query: Query = {}): Promise<T[]> {
+  private async list<T>(path: string, query: Query = {}, deadline = Infinity): Promise<T[]> {
     const out: T[] = [];
     for (let page = 1; ; page++) {
+      if (Date.now() >= deadline) {
+        throw new Error(`AtomGit GET ${path} 未在时限内读完（已读 ${page - 1} 页），下次继续`);
+      }
       const raw =
         (await this.request<T[]>("GET", path, { query: { ...query, page, per_page: PER_PAGE } })) ??
         [];
@@ -157,13 +160,19 @@ export class AtomgitClient {
       labels?: string[];
       state?: "open" | "closed" | "all";
       updatedAfter?: string;
+      /** Stop paging at this time (ms since epoch) with an error. */
+      deadline?: number;
     } = {},
   ): Promise<Issue[]> {
-    const raw = await this.list<unknown>(`/repos/${owner}/${repo}/issues`, {
-      labels: opts.labels?.join(","),
-      state: opts.state ?? "all",
-      updated_after: opts.updatedAfter,
-    });
+    const raw = await this.list<unknown>(
+      `/repos/${owner}/${repo}/issues`,
+      {
+        labels: opts.labels?.join(","),
+        state: opts.state ?? "all",
+        updated_after: opts.updatedAfter,
+      },
+      opts.deadline,
+    );
     return raw.map(toIssue);
   }
 

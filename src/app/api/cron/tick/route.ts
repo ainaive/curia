@@ -51,6 +51,8 @@ export async function GET(request: Request) {
 
   let reconciled: Awaited<ReturnType<typeof reconcile>> | { error: string } = {
     repos: 0,
+    reconciled: 0,
+    deferred: 0,
     updated: 0,
     errors: [],
   };

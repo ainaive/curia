@@ -395,7 +395,10 @@ export const webhookDelivery = pgTable("webhook_delivery", {
 /** Per-repo watermark for the reconcile cron (`updated_after`). */
 export const syncState = pgTable("sync_state", {
   repo: text("repo").primaryKey(),
-  lastReconciledAt: timestamp("last_reconciled_at", { withTimezone: true }).notNull(),
+  /** Watermark: issues updated after this have not been read yet. Null until a run succeeds. */
+  lastReconciledAt: timestamp("last_reconciled_at", { withTimezone: true }),
+  /** When a run last started on this repo, successful or not; reconcile goes oldest first. */
+  lastAttemptedAt: timestamp("last_attempted_at", { withTimezone: true }),
 });
 
 export const notification = pgTable(

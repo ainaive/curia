@@ -102,7 +102,7 @@ every call. It has `maxDuration = 300` and runs three steps in order:
    today (Asia/Shanghai) goes back to 待评审 through a system `resume` transition. One failure
    is logged and doesn't stop the others.
 2. **Reconcile AtomGit**, only if a bot token is set. It runs `reconcile()`, which starts no new
-   repo 120 s into the tick, then re-queues `atomgit.sync` for scheduled requirements whose
+   repo 120 s into the tick and cuts a listing off 60 s after that, then re-queues `atomgit.sync` for scheduled requirements whose
    issues are still `pending`. Per-repo failures come back in `reconciled.errors` and a failed
    re-queue in `requeueError`. Neither stops the steps after it, and neither does a failed
    reconcile.

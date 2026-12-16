@@ -227,6 +227,21 @@ describe("reconcile", () => {
   });
 });
 
+describe("reconcile rotation", () => {
+  test("each run starts with the repo attempted longest ago, so every repo gets a turn", async () => {
+    const { id } = await scheduled();
+    await syncRequirement(id);
+    for (const a of await allocs(id)) await closeIssue(a.issueRepo!, a.issueNumber!);
+
+    // No budget: each run still reconciles one repo, the least recently tried.
+    const first = await reconcile({ budgetMs: 0 });
+    expect(first).toMatchObject({ repos: 2, reconciled: 1, deferred: 1, updated: 1 });
+    const second = await reconcile({ budgetMs: 0 });
+    expect(second).toMatchObject({ reconciled: 1, deferred: 1, updated: 1 });
+    expect((await allocs(id)).every((a) => a.issueState === "closed")).toBe(true);
+  });
+});
+
 describe("reading past the first page", () => {
   test("reconcile sees an issue that is not among the 100 most recent", async () => {
     const { id } = await scheduled("repo");

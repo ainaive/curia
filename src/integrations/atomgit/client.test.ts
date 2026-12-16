@@ -1,5 +1,7 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { AtomgitClient } from "./client";
+
+afterEach(() => setSystemTime());
 
 test("a request that hangs fails after the timeout instead of holding its job", async () => {
   const hang = ((_url: unknown, init?: RequestInit) =>
@@ -40,4 +42,17 @@ test("refuses a list longer than 50 pages", async () => {
   const { fetchImpl } = pagedIssues(5_001);
   const client = new AtomgitClient("https://api.example.com/api/v5", "token", fetchImpl);
   await expect(client.listIssues("o", "r")).rejects.toThrow("超过 5000 条");
+});
+
+test("stops a listing that runs past its deadline", async () => {
+  const t0 = Date.now();
+  setSystemTime(new Date(t0));
+  const { calls, fetchImpl } = pagedIssues(5_000);
+  const slow = (async (input: string | URL | Request) => {
+    setSystemTime(new Date(Date.now() + 30_000));
+    return fetchImpl(input);
+  }) as typeof fetch;
+  const client = new AtomgitClient("https://api.example.com/api/v5", "token", slow);
+  await expect(client.listIssues("o", "r", { deadline: t0 + 70_000 })).rejects.toThrow("时限");
+  expect(calls.count).toBe(3);
 });
