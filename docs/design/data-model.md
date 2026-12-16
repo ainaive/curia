@@ -53,7 +53,7 @@ capacity.
 | `comment`             | Markdown discussion (`body_md`). It is rendered through `rehype-sanitize`, so raw HTML is dropped                                                                                       |
 | `plus_one`            | Support, keyed by `(requirement_id, user_id)`, with an optional note. `requirement.plus_one_count` is a denormalised count that lists sort by                                           |
 | `watcher`             | Who is told about changes. The creator is added automatically                                                                                                                           |
-| `related_requirement` | Directed links between requirements. The detail page shows them, but no UI creates them yet                                                                                             |
+| `related_requirement` | Directed links between requirements. The detail page shows them, but nothing creates them yet                                                                                           |
 | `attachment`          | Metadata for a private Blob object: `url`, `pathname`, `name`, `size`, `content_type`. Files are served by `/api/attachments/[id]`                                                      |
 
 The `requirement` row holds:

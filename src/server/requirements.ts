@@ -5,7 +5,7 @@
  * maintains allocations, notifies people and enqueues AtomGit sync, all in
  * one transaction.
  */
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, type Executor } from "@/db";
 import {
   allocation,
@@ -13,7 +13,6 @@ import {
   comment,
   decision,
   plusOne,
-  relatedRequirement,
   release,
   requirement,
   requirementEvent,
@@ -590,25 +589,6 @@ export async function addComment(user: ServiceUser, id: string, body: string) {
       },
       { exclude: user.id },
     );
-  });
-}
-
-export async function linkRelated(user: ServiceUser, id: string, relatedId: string) {
-  if (id === relatedId) throw new ServiceError("不能关联自身");
-  const rows = await db
-    .select({ id: requirement.id })
-    .from(requirement)
-    .where(inArray(requirement.id, [id, relatedId]));
-  if (rows.length !== 2) throw new ServiceError("需求不存在");
-  await db
-    .insert(relatedRequirement)
-    .values({ requirementId: id, relatedId })
-    .onConflictDoNothing();
-  await db.insert(requirementEvent).values({
-    requirementId: id,
-    actorId: user.id,
-    action: "link",
-    data: { relatedId },
   });
 }
 
