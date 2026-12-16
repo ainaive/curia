@@ -46,6 +46,11 @@ UPDATE SKIP LOCKED)`. It picks due `pending` jobs, plus `running` jobs whose loc
 moment, therefore never claim the same job at once. Claimed jobs run one at a time, outside any
 transaction.
 
+Every job time (`run_after`, `locked_at`, backoff) is read and written with the database's
+`now()`, never the app server's clock. Postgres keeps microseconds and JavaScript milliseconds,
+so comparing the two missed a job enqueued a moment earlier, and any clock skew between the
+function and Neon would do the same.
+
 `SKIP LOCKED` only protects the claim. `locked_at` is set once, when the batch is claimed, and
 nothing refreshes it. If a handler runs past 5 minutes, or a job waits that long behind the
 others in its batch, a second drain can claim it while the first is still working, and both run

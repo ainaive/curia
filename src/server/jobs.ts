@@ -46,14 +46,19 @@ function backoffMs(attempts: number): number {
   return Math.min(60 * 60_000, 30_000 * 2 ** Math.max(0, attempts - 1));
 }
 
-/** Claims and runs up to `limit` ready jobs. Returns how many succeeded/failed. */
+/** `now()` plus `ms`, on the database's clock. */
+const dbNowPlus = (ms: number) => sql`now() + make_interval(secs => ${ms / 1000}::float8)`;
+
+/**
+ * Claims and runs up to `limit` ready jobs. Returns how many succeeded/failed.
+ * Every time here is the database's: `run_after` is written with its `now()`,
+ * and comparing it with the app's clock misses jobs that are already due.
+ */
 export async function drainJobs(limit = 20): Promise<{ done: number; failed: number }> {
-  const now = new Date();
-  const staleBefore = new Date(now.getTime() - STALE_LOCK_MS);
   // Claim atomically: concurrent drains (after() + cron) never run the same job.
   const claimed = await db
     .update(job)
-    .set({ status: "running", lockedAt: now, attempts: sql`${job.attempts} + 1` })
+    .set({ status: "running", lockedAt: sql`now()`, attempts: sql`${job.attempts} + 1` })
     .where(
       inArray(
         job.id,
@@ -62,8 +67,8 @@ export async function drainJobs(limit = 20): Promise<{ done: number; failed: num
           .from(job)
           .where(
             or(
-              and(eq(job.status, "pending"), lte(job.runAfter, now)),
-              and(eq(job.status, "running"), lte(job.lockedAt, staleBefore)),
+              and(eq(job.status, "pending"), lte(job.runAfter, sql`now()`)),
+              and(eq(job.status, "running"), lte(job.lockedAt, dbNowPlus(-STALE_LOCK_MS))),
             ),
           )
           .orderBy(job.runAfter)
@@ -95,7 +100,7 @@ export async function drainJobs(limit = 20): Promise<{ done: number; failed: num
           status: giveUp ? "failed" : "pending",
           lockedAt: null,
           lastError: message.slice(0, 2000),
-          runAfter: new Date(Date.now() + backoffMs(j.attempts)),
+          runAfter: dbNowPlus(backoffMs(j.attempts)),
         })
         .where(eq(job.id, j.id));
       console.error(`[jobs] ${j.kind} ${j.id} attempt ${j.attempts} failed: ${message}`);
