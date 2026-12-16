@@ -95,20 +95,48 @@ describe("enqueueJob while the job is running", () => {
     expect(after.rerun).toBe(false);
   });
 
-  test("a failing last attempt still leaves the newer request to run", async () => {
+  test("a failed run still runs the newer request at once, without the old backoff", async () => {
     const h = heldHandler("test.rerun-fail", true);
     await enqueueJob(db, "test.rerun-fail", {}, "k2");
     await db.update(job).set({ attempts: 7 }).where(eq(job.dedupeKey, "k2"));
-    const drain = drainJobs(5);
+    const drain = drainJobs(1);
     await h.firstStarted;
     await enqueueJob(db, "test.rerun-fail", {}, "k2");
     h.release();
+    expect(await drain).toEqual({ done: 1, failed: 1 });
+
+    expect(h.runs).toHaveLength(2);
+    const after = await row("k2");
+    expect(after.status).toBe("done");
+    expect(after.attempts).toBe(1);
+  });
+
+  test("a rerun doesn't start once the drain's budget is spent", async () => {
+    const t0 = new Date();
+    setSystemTime(t0);
+    const h = heldHandler("test.rerun-late");
+    await enqueueJob(db, "test.rerun-late", {}, "late");
+    const drain = drainJobs(5, { budgetMs: 1_000 });
+    await h.firstStarted;
+    await enqueueJob(db, "test.rerun-late", {}, "late");
+    setSystemTime(new Date(t0.getTime() + 5_000));
+    h.release();
     await drain;
 
-    const after = await row("k2");
-    expect(after.status).toBe("pending");
-    expect(after.attempts).toBe(0);
-    expect(after.lastError).toBe("AtomGit 503");
+    expect(h.runs).toHaveLength(1);
+    expect((await row("late")).status).toBe("pending");
+  });
+
+  test("a job re-enqueued during every run runs at most 1 + 3 times in one drain", async () => {
+    let runs = 0;
+    registerJobHandler("test.hot", async () => {
+      runs++;
+      await enqueueJob(db, "test.hot", {}, "hot");
+    });
+    await enqueueJob(db, "test.hot", {}, "hot");
+    await drainJobs(10);
+    expect(runs).toBe(4);
+    expect((await row("hot")).status).toBe("pending");
   });
 
   test("a job that wasn't re-enqueued finishes as before", async () => {
@@ -135,10 +163,12 @@ describe("claiming", () => {
   });
 
   test("stops claiming once its time budget is spent", async () => {
+    const t0 = new Date();
+    setSystemTime(t0);
     let runs = 0;
     registerJobHandler("test.slow", async () => {
       runs++;
-      await Bun.sleep(30);
+      setSystemTime(new Date(t0.getTime() + 1_000));
     });
     for (const k of ["s1", "s2", "s3"]) await enqueueJob(db, "test.slow", {}, k);
     await drainJobs(10, { budgetMs: 10 });

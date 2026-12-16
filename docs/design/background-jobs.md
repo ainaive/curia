@@ -53,7 +53,10 @@ after `limit` jobs or once `budgetMs` has passed (60 s by default; the cron pass
 of its first 240 s), so the platform doesn't stop the function in the middle of a job.
 
 A job that was enqueued again while it ran (`rerun`) is claimed again by the same drain straight
-away, up to 3 times. Those reruns don't count towards `limit`.
+away, up to 3 times and only before the drain's deadline. Those reruns don't count towards
+`limit`, and a drain claims each job only once, so the cap holds. This applies even when the run
+failed: the newer request starts with fresh attempts and no backoff, which is for retrying the
+same request.
 
 Every job time (`run_after`, `locked_at`, backoff) is read and written with the database's
 `now()`, never the app server's clock. Postgres keeps microseconds and JavaScript milliseconds,

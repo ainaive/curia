@@ -4,7 +4,7 @@
  * the response via `after()`, and retried by the cron tick with exponential
  * backoff. Handlers must be idempotent: a job can run more than once.
  */
-import { and, eq, inArray, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { db, type Executor } from "@/db";
 import { job } from "@/db/schema";
 
@@ -130,32 +130,42 @@ async function execute(
     const [after] = await db
       .update(job)
       .set({
-        // A request that arrived during the run gets fresh attempts.
+        // A request that arrived during the run gets fresh attempts and is
+        // due at once; the backoff is for retrying the same request.
         status: giveUp ? sql`case when ${job.rerun} then 'pending' else 'failed' end` : "pending",
         attempts: sql`case when ${job.rerun} then 0 else ${job.attempts} end`,
+        runAfter: sql`case when ${job.rerun} then now() else ${dbNowPlus(backoffMs(j.attempts))} end`,
         rerun: false,
         lockedAt: null,
         claimToken: null,
         lastError: message.slice(0, 2000),
-        runAfter: dbNowPlus(backoffMs(j.attempts)),
       })
       .where(mine)
-      .returning({ id: job.id });
+      .returning({ due: sql<boolean>`${job.runAfter} <= now()` });
     console.error(`[jobs] ${j.kind} ${j.id} attempt ${j.attempts} failed: ${message}`);
-    return { outcome: after ? "failed" : "lost", again: false };
+    if (!after) return { outcome: "lost", again: false };
+    return { outcome: "failed", again: after.due };
   }
 }
 
 /** How many times one drain reruns a job that keeps being re-enqueued while it runs. */
 const MAX_RERUNS = 3;
 
-/** Runs a claimed job, then again while it was re-enqueued during the run. */
-async function runClaimed(first: JobRow, tally: { done: number; failed: number }) {
+/**
+ * Runs a claimed job, then again while it was re-enqueued during the run,
+ * as long as the drain's deadline hasn't passed. A job left pending here
+ * waits for the next drain.
+ */
+async function runClaimed(
+  first: JobRow,
+  tally: { done: number; failed: number },
+  deadline: number,
+) {
   let j: JobRow | null = first;
   for (let n = 0; j; n++) {
     const { outcome, again } = await execute(j);
     if (outcome !== "lost") tally[outcome]++;
-    j = again && n < MAX_RERUNS ? await claimOne(eq(job.id, j.id)) : null;
+    j = again && n < MAX_RERUNS && Date.now() < deadline ? await claimOne(eq(job.id, j.id)) : null;
   }
 }
 
@@ -171,10 +181,13 @@ export async function drainJobs(
   // Only measures elapsed time, so the app's clock is fine here.
   const deadline = Date.now() + budgetMs;
   const tally = { done: 0, failed: 0 };
+  // Each job runs (with its reruns) once per drain, so the rerun cap holds.
+  const seen: string[] = [];
   for (let n = 0; n < limit && Date.now() < deadline; n++) {
-    const j = await claimOne();
+    const j = await claimOne(seen.length ? notInArray(job.id, seen) : undefined);
     if (!j) break;
-    await runClaimed(j, tally);
+    seen.push(j.id);
+    await runClaimed(j, tally, deadline);
   }
   return tally;
 }
@@ -189,7 +202,7 @@ export async function runJobNow(dedupeKey: string): Promise<"done" | "failed" | 
   const claimed = await claimOne(eq(job.dedupeKey, dedupeKey));
   if (claimed) {
     const tally = { done: 0, failed: 0 };
-    await runClaimed(claimed, tally);
+    await runClaimed(claimed, tally, Date.now() + 60_000);
     return tally.failed > 0 ? "failed" : "done";
   }
   // Not claimable: running elsewhere, or a drain finished it in the meantime.
