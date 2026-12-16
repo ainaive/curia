@@ -17,7 +17,6 @@ import {
   addAttachment,
   addComment,
   createRequirement,
-  linkRelated,
   togglePlusOne,
   toggleWatch,
   transitionRequirement,
@@ -231,16 +230,6 @@ export async function commentAction(_prev: FormState, form: FormData): Promise<F
   kickJobs();
   refreshAll();
   return { ok: true };
-}
-
-export async function linkRelatedAction(form: FormData) {
-  const user = await requireUser();
-  try {
-    await linkRelated(user, str(form, "id"), str(form, "relatedId"));
-  } catch (error) {
-    if (!(error instanceof ServiceError)) throw error;
-  }
-  refreshAll();
 }
 
 export async function plusOneFromSuggestion(requirementId: string) {

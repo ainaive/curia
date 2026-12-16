@@ -3,6 +3,7 @@
 import {
   Bell,
   CalendarRange,
+  CircleHelp,
   FileSpreadsheet,
   Gavel,
   Landmark,
@@ -28,6 +29,7 @@ const ICONS = {
   devTeams: Wrench,
   users: Users,
   settings: SlidersHorizontal,
+  help: CircleHelp,
 } satisfies Record<string, LucideIcon>;
 
 export interface NavItem {

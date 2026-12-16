@@ -241,7 +241,10 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
       .slice(0, 2)
       .join("、");
   const header = (
-    <PageHeader crumbs={[{ label: "Excel 导入", href: "/import" }, { label: job.fileName }]} />
+    <PageHeader
+      help="import"
+      crumbs={[{ label: "Excel 导入", href: "/import" }, { label: job.fileName }]}
+    />
   );
 
   if (job.status === "done") {

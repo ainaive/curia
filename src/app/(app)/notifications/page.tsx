@@ -28,7 +28,7 @@ export default async function NotificationsPage() {
   const unread = rows.filter((r) => !r.n.readAt).length;
   return (
     <>
-      <PageHeader crumbs={[{ label: "工作台" }, { label: "通知" }]} />
+      <PageHeader help="notifications" crumbs={[{ label: "工作台" }, { label: "通知" }]} />
       <PageBody>
         <PageTitle
           title="通知"

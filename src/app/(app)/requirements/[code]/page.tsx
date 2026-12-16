@@ -144,7 +144,10 @@ export default async function RequirementDetailPage(props: PageProps<"/requireme
 
   return (
     <>
-      <PageHeader crumbs={[{ label: "需求列表", href: "/requirements" }, { label: r.code }]} />
+      <PageHeader
+        help="statuses"
+        crumbs={[{ label: "需求列表", href: "/requirements" }, { label: r.code }]}
+      />
       <PageBody>
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">

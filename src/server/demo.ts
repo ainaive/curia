@@ -1,9 +1,9 @@
 /**
  * Demo data for trying Curia out on a live deployment, created and removed
- * by an admin from 系统设置. Everything it creates has a `demo-` id, so
- * clearing it never touches real rows, and the requirements are played
- * through the real services, so their history, decisions, +1s and
- * notifications look exactly like real use.
+ * by an admin from 系统设置. Its teams, people and releases have `demo-` ids.
+ * The requirements are played through the real services, so their history,
+ * decisions, +1s and notifications look exactly like real use, and they have
+ * ordinary ids: clearing finds them by demo team or demo submitter.
  *
  * Demo people have no AtomGit account, so they can never sign in, and their
  * `@users.noreply.curia` addresses are never emailed.

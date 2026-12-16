@@ -33,7 +33,7 @@ export default async function ReviewPage() {
 
   return (
     <>
-      <PageHeader crumbs={[{ label: "评审与排期" }, { label: "RAT 评审" }]} />
+      <PageHeader help="review" crumbs={[{ label: "评审与排期" }, { label: "RAT 评审" }]} />
       <PageBody>
         <PageTitle
           title="RAT 评审"

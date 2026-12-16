@@ -37,7 +37,7 @@ export default async function RequirementsPage(props: PageProps<"/requirements">
 
   return (
     <>
-      <PageHeader crumbs={[{ label: "工作台" }, { label: "需求列表" }]} />
+      <PageHeader help="submit#需求列表" crumbs={[{ label: "工作台" }, { label: "需求列表" }]} />
       <PageBody>
         <PageTitle
           title="需求列表"

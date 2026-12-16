@@ -38,6 +38,7 @@ export default async function EditRequirementPage(props: PageProps<"/requirement
   return (
     <>
       <PageHeader
+        help="submit#谁可以编辑"
         crumbs={[
           { label: "需求列表", href: "/requirements" },
           { label: r.code, href: `/requirements/${r.code}` },

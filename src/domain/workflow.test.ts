@@ -269,6 +269,12 @@ describe("withdrawal and editing", () => {
     expect(canEditContent(req("withdrawn"), admin)).toBe(false);
   });
 
+  test("a draft is its submitter's alone, even for RAT and admins", () => {
+    expect(canEditContent(req("draft"), submitter)).toBe(true);
+    expect(canEditContent(req("draft"), rat)).toBe(false);
+    expect(canEditContent(req("draft"), admin)).toBe(false);
+  });
+
   test("availableActions lists what the detail page should offer", () => {
     expect(availableActions(req("submitted"), liaison).sort()).toEqual(["confirm", "return"]);
     expect(availableActions(req("pending_review"), submitter)).toEqual(["withdraw"]);

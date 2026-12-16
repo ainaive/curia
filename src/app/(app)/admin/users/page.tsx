@@ -19,7 +19,7 @@ export default async function UsersPage() {
   const users = await usersWithTeams();
   return (
     <>
-      <PageHeader crumbs={[{ label: "管理" }, { label: "用户与角色" }]} />
+      <PageHeader help="admin#用户与角色" crumbs={[{ label: "管理" }, { label: "用户与角色" }]} />
       <PageBody>
         <PageTitle
           title="用户与角色"

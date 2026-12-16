@@ -25,6 +25,7 @@ export default async function ImportPage() {
   return (
     <>
       <PageHeader
+        help="import"
         crumbs={[{ label: "工作台" }, { label: "Excel 导入" }]}
         actions={
           <Button asChild variant="outline" className="h-10">

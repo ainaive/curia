@@ -69,50 +69,23 @@ Seeded fake users (pick one on the fake sign-in page): 王磊 `wanglei` (submitt
 | `bun run fake-atomgit`                           | In-memory AtomGit for dev and e2e                                                                                            |
 | `bun run atomgit:spike [--write]`                | Checks Curia's API assumptions against the real AtomGit; see [docs/atomgit-api-notes.md](docs/atomgit-api-notes.md)          |
 
-## Deploying to Vercel
+## Deploying
 
-1. **Project**: import the repo; Vercel detects Bun from `bun.lock`. `vercel.json` pins functions
-   to `sin1`. The `vercel-build` script runs migrations before `next build`.
-2. **Database**: add the Neon integration (region _AWS ap-southeast-1 / Singapore_). It injects
-   `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (used for migrations).
-3. **Files**: create a Vercel Blob store and link it (injects `BLOB_READ_WRITE_TOKEN`).
-   Attachments are private and served through `/api/attachments/[id]` to signed-in users.
-4. **Environment** (see [.env.example](.env.example)): `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`
-   (your production origin), the `ATOMGIT_*` values below, `CURIA_ADMIN_LOGINS`, `CRON_SECRET`,
-   optionally `RESEND_API_KEY` + `CURIA_EMAIL_FROM`.
-5. **Cron**: `vercel.json` calls `/api/cron/tick` once a day, which works on every plan. On Pro,
-   raise it to every 10–15 minutes for faster retries and reconciliation, or point any external
-   scheduler at it with `Authorization: Bearer $CRON_SECRET`. Webhooks and post-response job
-   draining keep things fresh between ticks.
+Production runs on Vercel (`sin1`) with Neon (Singapore), a private Vercel Blob store and,
+optionally, Resend. `vercel-build` migrates the database on production deploys only, and a daily
+Vercel Cron calls `/api/cron/tick`. The AtomGit side needs an OAuth app, a bot token with
+issue/milestone/webhook rights on every dev-team repo, and a webhook secret. The code stays
+portable for a later move to a mainland-China host (`NEXT_OUTPUT=standalone`).
 
-### AtomGit setup
+[docs/operations.md](docs/operations.md) has the step-by-step setup, every environment variable,
+the cron, migrations, monitoring and troubleshooting.
 
-1. **OAuth app** on AtomGit/GitCode with redirect URI `https://<your-domain>/api/auth/callback/atomgit`
-   → `ATOMGIT_CLIENT_ID`, `ATOMGIT_CLIENT_SECRET`.
-2. **Org gate**: `ATOMGIT_ORG` = the org whose members may sign in.
-3. **Bot account**: a personal access token with issue/milestone/webhook rights on every dev-team
-   repo (and the parent repo, if used) → `ATOMGIT_BOT_TOKEN`.
-4. **Optional parent repo**: `ATOMGIT_PARENT_REPO=owner/repo` gets one summary issue per
-   scheduled requirement.
-5. **Webhooks**: set `ATOMGIT_WEBHOOK_SECRET`, configure dev teams (管理 → 开发团队), then click
-   _为开发团队仓库注册 Webhook_ on 管理 → 系统设置.
-6. **First admin**: put your AtomGit login in `CURIA_ADMIN_LOGINS` before signing in for the
-   first time; then grant RAT roles and set up teams and liaisons in the 管理 pages.
-7. Run `bun run atomgit:spike` with the bot token and a test repo, and record the results in
-   `docs/atomgit-api-notes.md`. A few API behaviours are undocumented.
-8. **Demo data (optional)**: 管理 → 系统设置 → _生成演示数据_ fills an empty deployment with
-   4 「（演示）」 teams, 10 demo people (they cannot sign in and are never emailed), 2 releases
-   and 17 requirements covering every status up to 已接受. It never writes to AtomGit. Every
-   signed-in user can see it, and _清除演示数据_ removes all of it, along with anything filed
-   under the demo teams.
+## Documentation
 
-### Moving to mainland China later
-
-The code avoids Vercel lock-in: Node runtime only, plain Postgres through Drizzle, storage behind
-[`src/storage/blob.ts`](src/storage/blob.ts) (swap for an S3-compatible store such as OSS), jobs
-as idempotent handlers triggered by an HTTP cron, and no Google Fonts (Inter is bundled, Chinese
-uses system fonts). Build a self-contained server with `NEXT_OUTPUT=standalone bun run build` and
-run `node .next/standalone/server.js` in Docker/K8s.
+| Where                   | What                                                                              |
+| ----------------------- | --------------------------------------------------------------------------------- |
+| [docs/](docs/README.md) | Architecture, design notes per subsystem, ADRs, operations and development guides |
+| [AGENTS.md](AGENTS.md)  | Rules and gotchas for anyone (human or agent) changing the code                   |
 
 ## Project layout
 

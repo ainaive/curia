@@ -5,7 +5,7 @@
  * maintains allocations, notifies people and enqueues AtomGit sync, all in
  * one transaction.
  */
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, type Executor } from "@/db";
 import {
   allocation,
@@ -13,7 +13,6 @@ import {
   comment,
   decision,
   plusOne,
-  relatedRequirement,
   release,
   requirement,
   requirementEvent,
@@ -53,6 +52,26 @@ async function loadForUpdate(tx: Executor, id: string): Promise<RequirementRow> 
   const [row] = await tx.select().from(requirement).where(eq(requirement.id, id)).for("update");
   if (!row) throw new ServiceError("需求不存在");
   return row;
+}
+
+/**
+ * A requirement that was never submitted is private to its author (see
+ * visibility() in queries.ts), so to anyone else it doesn't exist.
+ */
+function assertVisible(
+  row: Pick<RequirementRow, "submittedAt" | "submitterId">,
+  user: ServiceUser,
+) {
+  if (!row.submittedAt && row.submitterId !== user.id) throw new ServiceError("需求不存在");
+}
+
+async function loadVisible(tx: Executor, user: ServiceUser, id: string) {
+  const [row] = await tx
+    .select({ submittedAt: requirement.submittedAt, submitterId: requirement.submitterId })
+    .from(requirement)
+    .where(eq(requirement.id, id));
+  if (!row) throw new ServiceError("需求不存在");
+  assertVisible(row, user);
 }
 
 function assertTeamAllowed(user: ServiceUser, teamId: string) {
@@ -124,6 +143,7 @@ export async function createRequirement(
 export async function updateRequirement(user: ServiceUser, id: string, input: RequirementInput) {
   await db.transaction(async (tx) => {
     const row = await loadForUpdate(tx, id);
+    assertVisible(row, user);
     if (!canEditContent(snapshot(row), actorFor(user))) {
       throw new ServiceError("当前状态下你不能编辑此需求");
     }
@@ -201,10 +221,15 @@ async function applyTransition(
 
   if (action.type === "decide" && action.outcome === "duplicate") {
     const [target] = await tx
-      .select({ id: requirement.id, status: requirement.status })
+      .select({
+        id: requirement.id,
+        status: requirement.status,
+        submittedAt: requirement.submittedAt,
+      })
       .from(requirement)
       .where(eq(requirement.id, action.duplicateOfId!));
-    if (!target) throw new ServiceError("所选的重复需求不存在");
+    // A never-submitted target is private; its title would show on this page.
+    if (!target?.submittedAt) throw new ServiceError("所选的重复需求不存在");
     if (target.status === "duplicate") throw new ServiceError("不能标记为另一个重复需求的重复");
   }
   if (action.type === "schedule" || action.type === "reschedule") {
@@ -518,6 +543,7 @@ async function notifyTransition(
 
 export async function togglePlusOne(user: ServiceUser, id: string): Promise<boolean> {
   return db.transaction(async (tx) => {
+    await loadVisible(tx, user, id);
     const deleted = await tx
       .delete(plusOne)
       .where(and(eq(plusOne.requirementId, id), eq(plusOne.userId, user.id)))
@@ -531,6 +557,7 @@ export async function togglePlusOne(user: ServiceUser, id: string): Promise<bool
 }
 
 export async function toggleWatch(user: ServiceUser, id: string): Promise<boolean> {
+  await loadVisible(db, user, id);
   const deleted = await db
     .delete(watcher)
     .where(and(eq(watcher.requirementId, id), eq(watcher.userId, user.id)))
@@ -547,7 +574,10 @@ export async function addComment(user: ServiceUser, id: string, body: string) {
   await db.transaction(async (tx) => {
     const [row] = await tx.select().from(requirement).where(eq(requirement.id, id));
     if (!row) throw new ServiceError("需求不存在");
+    assertVisible(row, user);
     await tx.insert(comment).values({ requirementId: id, authorId: user.id, bodyMd: text });
+    // Until it is submitted, only its author can see it, watchers included.
+    if (!row.submittedAt) return;
     await notify(
       tx,
       [row.submitterId, ...(await watcherIds(tx, id))],
@@ -559,25 +589,6 @@ export async function addComment(user: ServiceUser, id: string, body: string) {
       },
       { exclude: user.id },
     );
-  });
-}
-
-export async function linkRelated(user: ServiceUser, id: string, relatedId: string) {
-  if (id === relatedId) throw new ServiceError("不能关联自身");
-  const rows = await db
-    .select({ id: requirement.id })
-    .from(requirement)
-    .where(inArray(requirement.id, [id, relatedId]));
-  if (rows.length !== 2) throw new ServiceError("需求不存在");
-  await db
-    .insert(relatedRequirement)
-    .values({ requirementId: id, relatedId })
-    .onConflictDoNothing();
-  await db.insert(requirementEvent).values({
-    requirementId: id,
-    actorId: user.id,
-    action: "link",
-    data: { relatedId },
   });
 }
 
@@ -593,6 +604,7 @@ export interface AttachmentInput {
 export async function addAttachment(user: ServiceUser, input: AttachmentInput) {
   const [row] = await db.select().from(requirement).where(eq(requirement.id, input.requirementId));
   if (!row) throw new ServiceError("需求不存在");
+  assertVisible(row, user);
   if (!canEditContent(snapshot(row), actorFor(user))) {
     throw new ServiceError("当前状态下你不能为此需求上传附件");
   }

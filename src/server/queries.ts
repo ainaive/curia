@@ -131,9 +131,12 @@ function tabCondition(tab: ListTab, u: ServiceUser): SQL | undefined {
   }
 }
 
-/** Drafts are private to their author. */
-function visibility(u: ServiceUser): SQL {
-  return or(ne(requirement.status, "draft"), eq(requirement.submitterId, u.id))!;
+/**
+ * A requirement that was never submitted (a draft, or a draft its author
+ * withdrew) is private to its author. Every submission sets submitted_at.
+ */
+function visibility(viewerId: string): SQL {
+  return or(isNotNull(requirement.submittedAt), eq(requirement.submitterId, viewerId))!;
 }
 
 function filterConditions(f: ListFilters): SQL[] {
@@ -182,7 +185,7 @@ export async function listRequirements(
   f: ListFilters,
   { all = false }: { all?: boolean } = {},
 ) {
-  const where = and(visibility(u), tabCondition(f.tab, u), ...filterConditions(f));
+  const where = and(visibility(u.id), tabCondition(f.tab, u), ...filterConditions(f));
   const submitter = alias(user, "submitter");
 
   const [rows, [{ total }], counts] = await Promise.all([
@@ -243,7 +246,7 @@ export async function tabCounts(u: ServiceUser): Promise<Record<ListTab, number>
       overdue: count("overdue"),
     })
     .from(requirement)
-    .where(visibility(u));
+    .where(visibility(u.id));
   return row;
 }
 
@@ -268,7 +271,7 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
     .leftJoin(release, eq(release.id, requirement.releaseId))
     .where(eq(requirement.seq, seq));
   if (!row) return null;
-  if (row.r.status === "draft" && row.r.submitterId !== viewer.id) return null;
+  if (!row.r.submittedAt && row.r.submitterId !== viewer.id) return null;
   const id = row.r.id;
 
   const actor = alias(user, "actor");
@@ -334,12 +337,12 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
       })
       .from(relatedRequirement)
       .innerJoin(requirement, eq(requirement.id, relatedRequirement.relatedId))
-      .where(eq(relatedRequirement.requirementId, id)),
+      .where(and(eq(relatedRequirement.requirementId, id), visibility(viewer.id))),
     row.r.duplicateOfId
       ? db
           .select({ seq: requirement.seq, title: requirement.title })
           .from(requirement)
-          .where(eq(requirement.id, row.r.duplicateOfId))
+          .where(and(eq(requirement.id, row.r.duplicateOfId), visibility(viewer.id)))
       : Promise.resolve([]),
   ]);
 
@@ -371,6 +374,16 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
 }
 
 export type RequirementDetail = NonNullable<Awaited<ReturnType<typeof getRequirementByCode>>>;
+
+/** An attachment, or null when its requirement is someone else's and was never submitted. */
+export async function getAttachment(id: string, viewerId: string) {
+  const [row] = await db
+    .select({ a: attachment })
+    .from(attachment)
+    .innerJoin(requirement, eq(requirement.id, attachment.requirementId))
+    .where(and(eq(attachment.id, id), visibility(viewerId)));
+  return row?.a ?? null;
+}
 
 // ---------------------------------------------------------------------------
 // Reference data
@@ -431,12 +444,17 @@ export async function liaisonNamesByTeam(teamIds: string[]) {
   return out;
 }
 
+/**
+ * A submitted requirement's id from its code (the duplicate dialog). A code
+ * that was never submitted is private, so it isn't found, just like a code
+ * that doesn't exist.
+ */
 export async function findRequirementIdByCode(code: string): Promise<string | null> {
   const seq = parseRequirementCode(code);
   if (seq === null) return null;
   const [row] = await db
     .select({ id: requirement.id })
     .from(requirement)
-    .where(eq(requirement.seq, seq));
+    .where(and(eq(requirement.seq, seq), isNotNull(requirement.submittedAt)));
   return row?.id ?? null;
 }
