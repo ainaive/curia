@@ -104,7 +104,7 @@ can be the next day. For faster retries:
   ```
 
 You can trigger a tick by hand the same way. It responds with
-`{ resumed, reconciled, jobs }`.
+`{ resumed, reconciled, requeueError, jobs }`.
 
 ## Migrations
 

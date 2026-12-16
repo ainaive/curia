@@ -103,11 +103,12 @@ every call. It has `maxDuration = 300` and runs three steps in order:
    is logged and doesn't stop the others.
 2. **Reconcile AtomGit**, only if a bot token is set. It runs `reconcile()`, which starts no new
    repo 120 s into the tick, then re-queues `atomgit.sync` for scheduled requirements whose
-   issues are still `pending`. Per-repo failures come back in `reconciled.errors`, and neither
-   they nor a failed reconcile stop the re-queue or the drain.
+   issues are still `pending`. Per-repo failures come back in `reconciled.errors` and a failed
+   re-queue in `requeueError`. Neither stops the steps after it, and neither does a failed
+   reconcile.
 3. **Drain** up to 50 jobs, starting none after 240 s.
 
-It responds with `{ resumed, reconciled, jobs }`. `vercel.json` schedules it at `0 1 * * *`
+It responds with `{ resumed, reconciled, requeueError, jobs }`. `vercel.json` schedules it at `0 1 * * *`
 (09:00 Beijing), which works on every Vercel plan. On Pro, run it every 10–15 minutes for faster
 retries, or point any external scheduler at it with the same header.
 

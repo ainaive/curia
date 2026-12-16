@@ -54,6 +54,7 @@ export async function GET(request: Request) {
     updated: 0,
     errors: [],
   };
+  let requeueError: string | null = null;
   if (atomgitConfig.botToken) {
     try {
       reconciled = await reconcile({
@@ -62,13 +63,19 @@ export async function GET(request: Request) {
     } catch (error) {
       reconciled = { error: error instanceof Error ? error.message : String(error) };
     }
-    for (const id of await requirementsMissingIssues()) {
-      await enqueueJob(db, "atomgit.sync", { requirementId: id }, `atomgit.sync:${id}`);
+    // Its own boundary: a failure here must not cost the tick its drain.
+    try {
+      for (const id of await requirementsMissingIssues()) {
+        await enqueueJob(db, "atomgit.sync", { requirementId: id }, `atomgit.sync:${id}`);
+      }
+    } catch (error) {
+      requeueError = error instanceof Error ? error.message : String(error);
+      console.error("[cron] re-queue of missing issues failed", error);
     }
   }
 
   const jobs = await drainJobs(50, {
     budgetMs: Math.max(0, DRAIN_UNTIL_MS - (Date.now() - startedAt)),
   });
-  return NextResponse.json({ resumed, reconciled, jobs });
+  return NextResponse.json({ resumed, reconciled, requeueError, jobs });
 }
