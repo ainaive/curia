@@ -69,8 +69,9 @@ bun run fake-atomgit  # dev AtomGit on :4010 (OAuth, issues, milestones, webhook
 - **Secrets.** `.env*` files (except `.env.example`) are gitignored and may hold real credentials:
   don't print or commit them.
   `vercel link`, `vercel blob create-store` and `vercel integration add` (without
-  `--no-env-pull`) overwrite `.env.local`. Afterwards, check that `DATABASE_URL` still points at
-  `postgresql://localhost:5432/curia`.
+  `--no-env-pull`) overwrite `.env.local`. Afterwards, set `DATABASE_URL` back to
+  `postgresql://localhost:5432/curia` and delete `DATABASE_URL_UNPOOLED`: migrations prefer it,
+  so a pulled production value would send `bun run db:migrate` to production.
 
 ## Next.js 16 in this repo
 
