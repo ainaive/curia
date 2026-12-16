@@ -29,6 +29,7 @@ stateDiagram-v2
   running --> pending: handler threw, attempts < 8<br/>run_after = now + backoff
   running --> failed: handler threw, attempts = 8
   running --> running: lock older than 5 min, claimed again
+  running --> pending: ended, but enqueued again while running
   done --> pending: same dedupe key enqueued again
   failed --> pending: same dedupe key enqueued again,<br/>or 重试失败任务 on 系统设置
 ```
@@ -38,7 +39,10 @@ rolled-back change never leaves a job behind. On a dedupe-key conflict, the exis
 new payload and `run_after = now()`:
 
 - a `done` or `failed` job is re-armed (status back to `pending`, attempts reset to 0);
-- a `pending` or `running` job keeps its status.
+- a `pending` job keeps its status and runs with the new payload;
+- a `running` job may have read its data before the change, so it gets `rerun = true`. When that
+  run ends, whether it succeeded or failed, the job goes back to `pending` with attempts reset
+  to 0 and runs once more.
 
 **Claiming.** `drainJobs(limit)` claims jobs with a single `UPDATE … WHERE id IN (SELECT … FOR
 UPDATE SKIP LOCKED)`. It picks due `pending` jobs, plus `running` jobs whose lock is more than
@@ -104,11 +108,3 @@ retries, or point any external scheduler at it with the same header.
 - `job` and `webhook_delivery` rows are never pruned. At Curia's volume that is fine for a long
   time; a periodic `delete … where status = 'done' and updated_at < now() - interval '30 days'`
   is the obvious fix when it isn't.
-
-## Known limit
-
-Suppose a job is re-enqueued while it is `running`, for example when someone edits a requirement
-while its sync is in flight. The row keeps `running`, and the worker then marks it `done`. If the
-handler read the data before the change committed, the change is not synced until the next
-trigger: another enqueue, or reconcile for issues that are still `pending`. This is tracked as a
-follow-up.

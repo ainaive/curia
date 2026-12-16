@@ -30,13 +30,16 @@ export async function enqueueJob(
     .insert(job)
     .values({ kind, payload, dedupeKey: dedupeKey ?? null })
     .onConflictDoUpdate({
-      // Re-arm a finished job with the same key (e.g. re-sync after a change)
-      // but leave a pending/running one alone.
+      // Re-arm a finished job with the same key (e.g. re-sync after a change).
+      // A pending one just runs with the new payload. A running one may have
+      // read its data before this change, so it is marked to run once more
+      // when the current run ends.
       target: job.dedupeKey,
       set: {
         payload,
         status: sql`case when ${job.status} in ('done','failed') then 'pending' else ${job.status} end`,
         attempts: sql`case when ${job.status} in ('done','failed') then 0 else ${job.attempts} end`,
+        rerun: sql`${job.rerun} or ${job.status} = 'running'`,
         runAfter: sql`now()`,
       },
     });
@@ -87,7 +90,13 @@ export async function drainJobs(limit = 20): Promise<{ done: number; failed: num
       await handler(j.payload);
       await db
         .update(job)
-        .set({ status: "done", lockedAt: null, lastError: null })
+        .set({
+          status: sql`case when ${job.rerun} then 'pending' else 'done' end`,
+          attempts: sql`case when ${job.rerun} then 0 else ${job.attempts} end`,
+          rerun: false,
+          lockedAt: null,
+          lastError: null,
+        })
         .where(eq(job.id, j.id));
       done++;
     } catch (error) {
@@ -97,7 +106,10 @@ export async function drainJobs(limit = 20): Promise<{ done: number; failed: num
       await db
         .update(job)
         .set({
-          status: giveUp ? "failed" : "pending",
+          // A request that arrived during the run gets fresh attempts.
+          status: giveUp ? sql`case when ${job.rerun} then 'pending' else 'failed' end` : "pending",
+          attempts: sql`case when ${job.rerun} then 0 else ${job.attempts} end`,
+          rerun: false,
           lockedAt: null,
           lastError: message.slice(0, 2000),
           runAfter: dbNowPlus(backoffMs(j.attempts)),

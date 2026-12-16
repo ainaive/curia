@@ -40,3 +40,63 @@ describe("drainJobs", () => {
     expect(runs).toBe(0);
   });
 });
+
+/** A handler whose first run waits until `release()` is called. */
+function heldHandler(kind: string, fail = false) {
+  const runs: Record<string, unknown>[] = [];
+  let started!: () => void;
+  let release!: () => void;
+  const firstStarted = new Promise<void>((r) => (started = r));
+  const gate = new Promise<void>((r) => (release = r));
+  registerJobHandler(kind, async (payload) => {
+    runs.push(payload);
+    if (runs.length === 1) {
+      started();
+      await gate;
+      if (fail) throw new Error("AtomGit 503");
+    }
+  });
+  return { runs, firstStarted, release };
+}
+
+describe("enqueueJob while the job is running", () => {
+  test("runs it again afterwards, with the newer payload", async () => {
+    const h = heldHandler("test.rerun");
+    await enqueueJob(db, "test.rerun", { v: 1 }, "k1");
+    const drain = drainJobs(5);
+    await h.firstStarted;
+    await enqueueJob(db, "test.rerun", { v: 2 }, "k1");
+    h.release();
+    await drain;
+
+    expect((await row("k1")).status).toBe("pending");
+    await drainJobs(5);
+    expect(h.runs).toEqual([{ v: 1 }, { v: 2 }]);
+    const after = await row("k1");
+    expect(after.status).toBe("done");
+    expect(after.rerun).toBe(false);
+  });
+
+  test("a failing last attempt still leaves the newer request to run", async () => {
+    const h = heldHandler("test.rerun-fail", true);
+    await enqueueJob(db, "test.rerun-fail", {}, "k2");
+    await db.update(job).set({ attempts: 7 }).where(eq(job.dedupeKey, "k2"));
+    const drain = drainJobs(5);
+    await h.firstStarted;
+    await enqueueJob(db, "test.rerun-fail", {}, "k2");
+    h.release();
+    await drain;
+
+    const after = await row("k2");
+    expect(after.status).toBe("pending");
+    expect(after.attempts).toBe(0);
+    expect(after.lastError).toBe("AtomGit 503");
+  });
+
+  test("a job that wasn't re-enqueued finishes as before", async () => {
+    registerJobHandler("test.once", async () => {});
+    await enqueueJob(db, "test.once", {}, "k3");
+    await drainJobs(5);
+    expect((await row("k3")).status).toBe("done");
+  });
+});
