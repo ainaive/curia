@@ -49,6 +49,32 @@ const TEMPLATE = "【背景】\n\n【期望】\n\n【验收标准】\n1. \n";
 const inputCls =
   "h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[invalid=true]:border-destructive";
 
+/** Restores a failed pre-hydration submit from the values the action echoed back. */
+function restoreValues(
+  initial: RequirementFormValues,
+  values: FormState["values"],
+): RequirementFormValues {
+  if (!values) return initial;
+  const value = Number(values.value);
+  return {
+    ...initial,
+    title: values.title,
+    teamId: values.teamId,
+    type: REQUIREMENT_TYPES.find((t) => t === values.type) ?? "",
+    modules: values.modules.filter((m): m is PlatformModule =>
+      (MODULES as readonly string[]).includes(m),
+    ),
+    expectedDate: values.expectedDate,
+    descriptionMd: values.descriptionMd,
+    value: Number.isInteger(value) && value >= 1 && value <= 5 ? value : null,
+    impact: IMPACTS.find((i) => i === values.impact) ?? "",
+    urgency: URGENCIES.find((u) => u === values.urgency) ?? "",
+    urgencyReason: values.urgencyReason,
+    watcherIds: values.watcherIds,
+    onBehalfOf: values.onBehalfOf,
+  };
+}
+
 function Field({
   label,
   hint,
@@ -162,7 +188,7 @@ export function RequirementForm({
   const { state, pending, onSubmit, formAction } = useFormAction<FormState>(saveRequirement, {
     ok: true,
   });
-  const [v, setV] = useState(initial);
+  const [v, setV] = useState<RequirementFormValues>(() => restoreValues(initial, state.values));
   const set = <K extends keyof RequirementFormValues>(k: K, val: RequirementFormValues[K]) =>
     setV((prev) => ({ ...prev, [k]: val }));
   const errors = state.errors ?? {};

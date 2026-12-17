@@ -27,13 +27,17 @@ import {
   fieldErrors,
   requirementFormToObject,
   requirementInputSchema,
+  submittedRequirementForm,
   type FieldErrors,
+  type SubmittedRequirementForm,
 } from "@/server/schemas";
 
 export interface FormState {
   ok: boolean;
   message?: string;
   errors?: FieldErrors;
+  /** The submitted requirement fields, so a pre-hydration failure can be re-rendered. */
+  values?: SubmittedRequirementForm;
 }
 
 function failure(error: unknown): FormState {
@@ -57,10 +61,11 @@ function refreshAll() {
 
 export async function saveRequirement(_prev: FormState, form: FormData): Promise<FormState> {
   const user = await requireUser();
+  const values = submittedRequirementForm(form);
   const parsed = requirementInputSchema.safeParse(requirementFormToObject(form));
   const submit = form.get("intent") === "submit";
   if (!parsed.success) {
-    return { ok: false, message: "请检查标红的字段", errors: fieldErrors(parsed.error) };
+    return { ok: false, message: "请检查标红的字段", errors: fieldErrors(parsed.error), values };
   }
   let code: string;
   try {
@@ -76,7 +81,7 @@ export async function saveRequirement(_prev: FormState, form: FormData): Promise
       }));
     }
   } catch (error) {
-    return failure(error);
+    return { ...failure(error), values };
   }
   kickJobs();
   refreshAll();

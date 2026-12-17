@@ -62,3 +62,41 @@ export function requirementFormToObject(form: FormData) {
     watcherIds: form.getAll("watcherIds"),
   };
 }
+
+/** Typed-in requirement form fields, kept as strings so a failed form can be re-rendered. */
+export interface SubmittedRequirementForm {
+  title: string;
+  teamId: string;
+  type: string;
+  modules: string[];
+  expectedDate: string;
+  descriptionMd: string;
+  value: string;
+  impact: string;
+  urgency: string;
+  urgencyReason: string;
+  watcherIds: string[];
+  onBehalfOf: string;
+}
+
+/** Reads the raw form values, including invalid ones, so a failed submit can be restored. */
+export function submittedRequirementForm(form: FormData): SubmittedRequirementForm {
+  const string = (key: string) => {
+    const value = form.get(key);
+    return typeof value === "string" ? value : "";
+  };
+  return {
+    title: string("title"),
+    teamId: string("teamId"),
+    type: string("type"),
+    modules: form.getAll("modules").map(String),
+    expectedDate: string("expectedDate"),
+    descriptionMd: string("descriptionMd"),
+    value: string("value"),
+    impact: string("impact"),
+    urgency: string("urgency"),
+    urgencyReason: string("urgencyReason"),
+    watcherIds: form.getAll("watcherIds").map(String),
+    onBehalfOf: string("onBehalfOf"),
+  };
+}

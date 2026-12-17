@@ -17,9 +17,12 @@ test("a submission before hydration still posts to the server action", async ({ 
 
   await page.goto("/requirements/new");
   await page.getByLabel("需求标题").fill("未水合提交不泄露标题");
+  await page.getByLabel("需求描述").fill("未水合提交保留描述");
   await page.getByRole("button", { name: "提交需求" }).click();
 
   await expect(page.getByText("请检查标红的字段")).toBeVisible();
   expect(posted).toBe(true);
   expect(new URL(page.url()).search).toBe("");
+  await expect(page.getByLabel("需求标题")).toHaveValue("未水合提交不泄露标题");
+  await expect(page.getByLabel("需求描述")).toHaveValue("未水合提交保留描述");
 });
