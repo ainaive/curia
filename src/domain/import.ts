@@ -129,6 +129,54 @@ function key(s: string): string {
     .replace(/[\s\p{P}\p{S}]/gu, "");
 }
 
+/** Exact team-name matching ignores case and Unicode width, but not punctuation. */
+export function teamExactKey(name: string): string {
+  return name.trim().normalize("NFKC").toLowerCase();
+}
+
+type TeamResolution = {
+  id: string | null;
+  reason: "mapped" | "exact" | "fuzzy" | "missing" | "ambiguous";
+};
+
+function makeTeamResolver(teams: { id: string; name: string }[]) {
+  const ids = new Set(teams.map((t) => t.id));
+  const exact = new Map<string, string[]>();
+  const fuzzy = new Map<string, string[]>();
+  const add = (map: Map<string, string[]>, name: string, id: string) => {
+    const list = map.get(name) ?? [];
+    list.push(id);
+    map.set(name, list);
+  };
+  for (const t of teams) {
+    add(exact, teamExactKey(t.name), t.id);
+    add(fuzzy, key(t.name), t.id);
+  }
+  const byName = (raw: string): TeamResolution => {
+    const exactIds = exact.get(teamExactKey(raw));
+    if (exactIds) {
+      return exactIds.length === 1
+        ? { id: exactIds[0], reason: "exact" }
+        : { id: null, reason: "ambiguous" };
+    }
+    const fuzzyIds = fuzzy.get(key(raw));
+    if (fuzzyIds) {
+      return fuzzyIds.length === 1
+        ? { id: fuzzyIds[0], reason: "fuzzy" }
+        : { id: null, reason: "ambiguous" };
+    }
+    return { id: null, reason: "missing" };
+  };
+  return (raw: string, mappedValue?: string): TeamResolution => {
+    if (mappedValue !== undefined) {
+      if (ids.has(mappedValue)) return { id: mappedValue, reason: "mapped" };
+      const resolved = byName(mappedValue);
+      return resolved.id ? { id: resolved.id, reason: "mapped" } : { id: null, reason: "missing" };
+    }
+    return byName(raw);
+  };
+}
+
 /**
  * Column index → field, best header match first. Each field is used once,
  * except external references, which may collect several columns.
@@ -165,12 +213,17 @@ export function autoMapColumns(
         }
       }
     });
-  }
-  // A fallback without a primary is just the title column of a file that
-  // uses another naming convention.
-  if (!Object.values(out).includes("title")) {
-    const fallback = Object.entries(out).find(([, field]) => field === "titleFallback");
-    if (fallback) out[Number(fallback[0])] = "title";
+    // A fallback without a primary is just the title column of a file that
+    // uses another naming convention. Promote it before weak "contains"
+    // matches get a chance to take the primary title slot.
+    if (pass === "exact" && !Object.values(out).includes("title")) {
+      const fallback = Object.entries(out).find(([, field]) => field === "titleFallback");
+      if (fallback) {
+        out[Number(fallback[0])] = "title";
+        used.delete("titleFallback");
+        used.add("title");
+      }
+    }
   }
   return out;
 }
@@ -214,6 +267,7 @@ export function parseValue(raw: string): number | null {
 
 type Vocab = "impact" | "urgency" | "type";
 type VocabValue = { impact: Impact; urgency: Urgency; type: RequirementType };
+export type ValueMappingField = "team" | "status" | "impact" | "urgency" | "type" | "value";
 const CANONICAL: Record<Vocab, readonly string[]> = {
   impact: IMPACTS,
   urgency: URGENCIES,
@@ -319,8 +373,7 @@ export function validateRows(
   ctx: ImportContext,
   headers: string[] = [],
 ): ValidatedRow[] {
-  const teamByName = new Map(ctx.teams.map((t) => [key(t.name), t.id]));
-  const teamIds = new Set(ctx.teams.map((t) => t.id));
+  const resolveTeam = makeTeamResolver(ctx.teams);
 
   const validated = rows.map((row): ValidatedRow => {
     const errors: ValidatedRow["errors"] = [];
@@ -333,9 +386,16 @@ export function validateRows(
     const teamRaw = cell(row, mapping, "team");
     let teamId: string | null = ctx.defaultTeamId;
     if (teamRaw !== null && teamRaw !== "") {
-      const v = mapped(mapping, "team", teamRaw);
-      teamId = teamIds.has(v) ? v : (teamByName.get(key(v)) ?? null);
-      if (!teamId) err("team", `团队「${teamRaw}」无法识别`);
+      const resolved = resolveTeam(teamRaw, mapping.values.team?.[teamRaw]);
+      teamId = resolved.id;
+      if (!teamId) {
+        err(
+          "team",
+          resolved.reason === "ambiguous"
+            ? `团队「${teamRaw}」匹配到多个团队，请做值映射`
+            : `团队「${teamRaw}」无法识别`,
+        );
+      }
     }
     if (teamId && !ctx.allowedTeamIds.has(teamId)) err("team", "你无权为该团队导入需求");
 
@@ -365,8 +425,8 @@ export function validateRows(
     const rawStatus = cell(row, mapping, "status");
     let status: Status = "submitted";
     if (rawStatus) {
-      const picked = mapped(mapping, "status", rawStatus);
-      if (!IMPORT_TARGET_STATUS_SET.has(picked)) {
+      const picked = mapping.values.status?.[rawStatus];
+      if (!picked || !IMPORT_TARGET_STATUS_SET.has(picked)) {
         err("status", `状态「${rawStatus}」无法映射`);
       } else {
         status = picked as Status;
@@ -484,28 +544,75 @@ export function unrecognisedValues(
   rows: RowInput[],
   mapping: ImportMappingInput,
   ctx: Pick<ImportContext, "teams">,
-): Partial<Record<"team" | "status" | Vocab | "value", string[]>> {
-  const out: Partial<Record<"team" | "status" | Vocab | "value", string[]>> = {};
-  const teamNames = new Set(ctx.teams.map((t) => key(t.name)));
-  const teamIds = new Set(ctx.teams.map((t) => t.id));
+): Partial<Record<ValueMappingField, string[]>> {
+  const out: Partial<Record<ValueMappingField, string[]>> = {};
+  const resolveTeam = makeTeamResolver(ctx.teams);
   const fields = ["team", "impact", "urgency", "type", "value", "status"] as const;
   for (const field of fields) {
     const values = new Set<string>();
     for (const row of rows) {
       const raw = cell({ ...row, overrides: undefined }, mapping, field);
       if (!raw) continue;
+      if (field === "status") {
+        const target = mapping.values.status?.[raw];
+        if (!target || !IMPORT_TARGET_STATUS_SET.has(target)) values.add(raw);
+        continue;
+      }
       const v = mapped(mapping, field, raw);
       const ok =
         field === "team"
-          ? teamIds.has(v) || teamNames.has(key(v))
+          ? resolveTeam(raw, mapping.values.team?.[raw]).id !== null
           : field === "value"
             ? parseValue(v) !== null
-            : field === "status"
-              ? IMPORT_TARGET_STATUS_SET.has(v)
-              : parseVocab(field, v) !== null;
+            : parseVocab(field, v) !== null;
       if (!ok) values.add(raw);
     }
     if (values.size) out[field] = [...values];
+  }
+  return out;
+}
+
+export interface ValueMappingRow {
+  field: ValueMappingField;
+  raw: string;
+  value: string;
+}
+
+/**
+ * Both the unresolved values and the choices already saved, so re-saving the
+ * wizard never drops a mapping the form no longer shows as unresolved.
+ */
+export function valueMappingRows(
+  rows: RowInput[],
+  mapping: ImportMappingInput,
+  ctx: Pick<ImportContext, "teams">,
+): ValueMappingRow[] {
+  const out: ValueMappingRow[] = [];
+  const seen = new Set<string>();
+  const fields = new Set<ValueMappingField>([
+    "team",
+    "status",
+    "impact",
+    "urgency",
+    "type",
+    "value",
+  ]);
+  const add = (field: ValueMappingField, raw: string) => {
+    const key = `${field}\u0000${raw}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      field,
+      raw,
+      value: mapping.values[field]?.[raw] ?? "",
+    });
+  };
+  for (const [field, values] of Object.entries(unrecognisedValues(rows, mapping, ctx))) {
+    for (const raw of values ?? []) add(field as ValueMappingField, raw);
+  }
+  for (const [field, values] of Object.entries(mapping.values)) {
+    if (!fields.has(field as ValueMappingField)) continue;
+    for (const raw of Object.keys(values ?? {})) add(field as ValueMappingField, raw);
   }
   return out;
 }

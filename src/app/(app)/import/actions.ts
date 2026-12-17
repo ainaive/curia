@@ -59,6 +59,7 @@ export async function createImportTeamsAction(
   try {
     const result = await createRequestingTeams(user, names);
     revalidatePath(`/import/${id}`);
+    revalidatePath("/", "layout");
     return {
       ok: true,
       message: result.created.length

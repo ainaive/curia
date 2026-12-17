@@ -6,6 +6,7 @@ import {
   parseValue,
   parseVocab,
   unrecognisedValues,
+  valueMappingRows,
   validateRows,
   type ImportContext,
   type ImportMappingInput,
@@ -80,6 +81,12 @@ describe("autoMapColumns", () => {
       20: "submitter",
     });
     expect(autoMapColumns(["驺吾需求名称"])).toEqual({ 0: "title" });
+  });
+
+  test("an exact fallback wins before a weak title alias", () => {
+    const mapped = autoMapColumns(["驺吾需求名称", "需求名称说明"]);
+    expect(mapped[0]).toBe("title");
+    expect(mapped[1]).not.toBe("title");
   });
 });
 
@@ -305,6 +312,34 @@ describe("validateRows", () => {
     });
   });
 
+  test("a target-looking source status still needs an explicit mapping", () => {
+    const mapping: ImportMappingInput = {
+      columns: { 0: "title", 1: "team", 2: "status" },
+      values: {},
+    };
+    const rows = [{ rowNumber: 2, cells: ["一个新需求", "支付中台", "delivered"] }];
+    const v = validateRows(rows, mapping, ctx, ["标题", "团队", "状态"])[0];
+    expect(v.errors.map((e) => e.field)).toContain("status");
+    expect(unrecognisedValues(rows, mapping, ctx)).toEqual({ status: ["delivered"] });
+  });
+
+  test("saved value mappings stay visible for the next save", () => {
+    const mapping: ImportMappingInput = {
+      columns: { 0: "title", 1: "team", 2: "status" },
+      values: { status: { 已完成: "delivered" } },
+    };
+    const rows = [
+      { rowNumber: 2, cells: ["一个新需求", "支付中台", "已完成"] },
+      { rowNumber: 3, cells: ["另一个新需求", "支付中台", "开发中"] },
+    ];
+    expect(valueMappingRows(rows, mapping, ctx)).toEqual(
+      expect.arrayContaining([
+        { field: "status", raw: "已完成", value: "delivered" },
+        { field: "status", raw: "开发中", value: "" },
+      ]),
+    );
+  });
+
   test("external reference links keep only http(s) urls", () => {
     const v = validateRows(
       [
@@ -321,6 +356,50 @@ describe("validateRows", () => {
     expect(v.values.externalRefs).toEqual([
       { label: "用户issue", value: "javascript:alert(1)", url: null },
     ]);
+  });
+
+  test("team names match exactly before punctuation is folded", () => {
+    const teams = [
+      { id: "t-plus", name: "C++" },
+      { id: "t-sharp", name: "C#" },
+    ];
+    const teamCtx: ImportContext = {
+      ...ctx,
+      teams,
+      allowedTeamIds: new Set(teams.map((t) => t.id)),
+    };
+    const v = validateRows(
+      [
+        { rowNumber: 2, cells: ["一个新需求", "C++"] },
+        { rowNumber: 3, cells: ["另一个新需求", "C#"] },
+      ],
+      { columns: { 0: "title", 1: "team" }, values: {} },
+      teamCtx,
+    );
+    expect(v.map((row) => row.values.teamId)).toEqual(["t-plus", "t-sharp"]);
+  });
+
+  test("ambiguous punctuation-folded teams need a value mapping", () => {
+    const teams = [
+      { id: "t-space", name: "Open Harmony" },
+      { id: "t-plain", name: "OpenHarmony" },
+    ];
+    const teamCtx: ImportContext = {
+      ...ctx,
+      teams,
+      allowedTeamIds: new Set(teams.map((t) => t.id)),
+    };
+    const rows = [{ rowNumber: 2, cells: ["一个新需求", "Open-Harmony"] }];
+    const mapping: ImportMappingInput = { columns: { 0: "title", 1: "team" }, values: {} };
+    const v = validateRows(rows, mapping, teamCtx);
+    expect(v[0].errors[0].message).toContain("多个团队");
+    expect(unrecognisedValues(rows, mapping, teamCtx)).toEqual({ team: ["Open-Harmony"] });
+    const mapped = validateRows(
+      rows,
+      { ...mapping, values: { team: { "Open-Harmony": "t-space" } } },
+      teamCtx,
+    );
+    expect(mapped[0].values.teamId).toBe("t-space");
   });
 });
 

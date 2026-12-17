@@ -32,7 +32,7 @@ import {
   type RowInput,
   type ValidatedRow,
 } from "@/domain/import";
-import { requirementCode } from "@/domain/model";
+import { requirementCode, type ExternalRef } from "@/domain/model";
 import { suggestPriority } from "@/domain/priority";
 import { ServiceError, userIsAdmin, type ServiceUser } from "./actor";
 import { liaisonIds, notify } from "./notify";
@@ -73,6 +73,16 @@ function cellLink(cell: ExcelJS.Cell): string | undefined {
     if (typeof link === "string" && link) return link;
   }
   return undefined;
+}
+
+function markdownText(value: string): string {
+  return value.replace(/[\\[\]`*_{}]/g, "\\$&");
+}
+
+/** A plus-one comment keeps a reference's display text and its destination. */
+function externalRefComment(ref: ExternalRef): string {
+  const text = markdownText(`${ref.label}：${ref.value}`);
+  return ref.url ? `[${text}](<${ref.url}>)` : text;
 }
 
 /** First sheet with a header row and at least one data row. */
@@ -122,7 +132,8 @@ function hasStatusMapping(mapping: ImportMappingInput): boolean {
 }
 
 function assertHistoricalImport(u: ServiceUser, mapping: ImportMappingInput) {
-  if (hasStatusMapping(mapping) && !userIsAdmin(u)) {
+  const hasStatusValues = Object.keys(mapping.values.status ?? {}).length > 0;
+  if ((hasStatusMapping(mapping) || hasStatusValues) && !userIsAdmin(u)) {
     throw new ServiceError("只有管理员可以按原状态导入");
   }
 }
@@ -277,6 +288,9 @@ export async function updateRow(
   rowNumber: number,
   patch: { overrides?: RowInput["overrides"]; resolution?: RowInput["resolution"] | null },
 ) {
+  if (patch.overrides?.status !== undefined && !userIsAdmin(u)) {
+    throw new ServiceError("只有管理员可以按原状态导入");
+  }
   await db.transaction(async (tx) => {
     const job = await loadJob(u, id, tx, true);
     if (job.status === "done") throw new ServiceError("该导入已完成");
@@ -299,6 +313,9 @@ export async function commitImport(u: ServiceUser, id: string) {
   const { job, validated, summary } = await getImportReview(u, id);
   if (job.status === "done") throw new ServiceError("该导入已完成");
   assertHistoricalImport(u, job.mapping);
+  if (!userIsAdmin(u) && validated.some((v) => v.values.status !== "submitted")) {
+    throw new ServiceError("只有管理员可以按原状态导入");
+  }
   const orphans = orphanedMerges(validated);
   if (orphans.length > 0) {
     const [row, target] = orphans[0];
@@ -395,7 +412,7 @@ export async function commitImport(u: ServiceUser, id: string) {
           .values({ requirementId: v.duplicate.id, userId: supporter, note })
           .onConflictDoNothing()
           .returning();
-        const refs = v.values.externalRefs.map((ref) => `${ref.label}：${ref.value}`).join("\n");
+        const refs = v.values.externalRefs.map(externalRefComment).join("\n");
         await tx.insert(comment).values({
           requirementId: v.duplicate.id,
           authorId: u.id,

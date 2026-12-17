@@ -24,6 +24,7 @@ describe("teams", () => {
     await expect(createRequestingTeam(w.submitter, "运维 SRE")).rejects.toThrow("仅管理员");
     await createRequestingTeam(w.admin, "运维 SRE");
     await expect(createRequestingTeam(w.admin, "运维 SRE")).rejects.toThrow("已存在");
+    await expect(createRequestingTeam(w.admin, "运维 sre")).rejects.toThrow("已存在");
   });
 
   test("members are added by AtomGit login, case-insensitively", async () => {
@@ -45,6 +46,7 @@ describe("teams", () => {
       "openharmony",
     ]);
     expect(result.created).toEqual(["CANN", "OpenHarmony"]);
+    expect(await createRequestingTeams(w.admin, ["cann", "openharmony"])).toEqual({ created: [] });
   });
 });
 

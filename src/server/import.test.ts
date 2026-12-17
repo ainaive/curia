@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { mappingTemplate, notification, plusOne, requirement, requirementEvent } from "@/db/schema";
+import {
+  comment,
+  mappingTemplate,
+  notification,
+  plusOne,
+  requirement,
+  requirementEvent,
+} from "@/db/schema";
 import { buildHistoryWorkbook, buildSampleWorkbook, HISTORY_ROWS } from "../../test/sample-import";
 import { buildErrorReport } from "./excel";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
@@ -291,6 +298,9 @@ describe("import flow", () => {
     const { job } = await getImportReview(w.liaison, id);
     expect(Object.values(job.mapping.columns)).not.toContain("status");
     await expect(
+      updateRow(w.liaison, id, 2, { overrides: { status: "delivered" } }),
+    ).rejects.toThrow("只有管理员");
+    await expect(
       updateMapping(
         w.liaison,
         id,
@@ -302,5 +312,43 @@ describe("import flow", () => {
         false,
       ),
     ).rejects.toThrow("只有管理员");
+  });
+
+  test("plus-one comments keep reference links", async () => {
+    const { sheet } = await parseWorkbook(
+      await buildHistoryWorkbook([
+        [
+          "G-9",
+          "",
+          "支付中台",
+          "MR 支持多人会签审批",
+          "",
+          "RR-9",
+          "https://gitcode.example/issues/9",
+        ],
+        ["", "", "支付中台", "支付回调签名校验工具", "", "", ""],
+      ]),
+    );
+    const id = await createImportJob(w.admin, {
+      teamId: w.pay,
+      fileName: "历史需求表.xlsx",
+      sheet,
+    });
+    const review = await getImportReview(w.admin, id);
+    expect(review.summary.duplicate).toBe(1);
+    await updateRow(w.admin, id, 2, { resolution: "plus_one" });
+    const result = await commitImport(w.admin, id);
+    expect(result.plusOnes).toBe(1);
+
+    const [added] = await db.select().from(comment);
+    expect(added.bodyMd).toContain("[RR单：RR-9](<https://example.com/rr/1>)");
+    expect(added.bodyMd).toContain(
+      "[用户issue：https://gitcode.example/issues/9](<https://gitcode.example/issues/9>)",
+    );
+    const [target] = await db
+      .select()
+      .from(requirement)
+      .where(eq(requirement.title, "MR 支持多人会签审批"));
+    expect(target.externalRefs).toEqual([]);
   });
 });
