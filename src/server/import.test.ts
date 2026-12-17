@@ -17,7 +17,7 @@ import {
   buildSampleWorkbook,
   HISTORY_ROWS,
 } from "../../test/sample-import";
-import { buildErrorReport, TEMPLATE_HELP_SHEET, TEMPLATE_OPTIONS_SHEET } from "./excel";
+import { buildErrorReport } from "./excel";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import {
   createImportJob,

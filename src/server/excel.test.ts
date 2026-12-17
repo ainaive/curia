@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import ExcelJS from "exceljs";
-import {
-  buildTemplate,
-  TEMPLATE_HEADERS,
-  TEMPLATE_HELP_SHEET,
-  TEMPLATE_OPTIONS_SHEET,
-} from "./excel";
+import { buildTemplate, TEMPLATE_HEADERS } from "./excel";
 import { parseWorkbook } from "./import";
 
 describe("buildTemplate", () => {
