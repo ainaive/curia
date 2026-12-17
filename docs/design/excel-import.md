@@ -71,10 +71,16 @@ The user maps each column to a Curia field, or to 不导入. The rules:
   folding spaces and punctuation. A value that matches several teams after folding is left for
   manual value mapping instead of being assigned to an arbitrary team. The same applies when
   several distinct source names fold to the same key (C++ and C# both fold to `c`): even if only
-  one of those teams exists, the unmatched name stays unresolved for manual mapping.
+  one of those teams exists, the unmatched name stays unresolved for manual mapping. A value
+  whose folded key is empty (only punctuation) is never fuzzy-matched; an exact name or alias
+  can still match it.
 
 The 保存为本团队映射模板 checkbox (on by default) upserts the team's template, keyed by header
-text so that reordered columns still match.
+text so that reordered columns still match. Team value mappings that a current team name or
+alias resolves are not written to the template, and a stored mapping for such a value is ignored
+when the template is loaded. The current name/alias table therefore wins: saving an alias does
+not also bake its raw value into the template, and deleting or reassigning an alias changes how
+the next import routes that value.
 
 Coming back to change which column feeds which field clears every row's 合并两行 and +1 decision,
 because the new titles can match different rows or requirements. Skips and 仍然导入 stay, as do
@@ -138,7 +144,9 @@ when any duplicate is unresolved, or when no rows are valid. In one transaction 
 ## Template and export
 
 - **The template**, at `/api/import/template`, has dropdown validations on rows 2–500 (including
-  product lines) and a "说明" sheet explaining every field and its default.
+  product lines) backed by a hidden "选项" sheet, plus a "说明" sheet explaining every field and
+  its default. Using a cell range keeps names with commas or quotes out of the validation
+  formula.
 - **The list export**, at `/api/export`, applies the same URL filters as 需求列表 across all
   pages, up to 5000 rows.
 
