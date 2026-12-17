@@ -2,10 +2,11 @@
  * Excel import: parse a workbook, keep the wizard's state in an import_job
  * row (so a refresh loses nothing), and commit valid rows as requirements.
  *
- * Imported rows land as 已提交 (待接口人确认) even when a liaison imports
+ * Ordinary imports land as 已提交 (待接口人确认) even when a liaison imports
  * them, as the design specifies: a spreadsheet collected from many people
  * still deserves the liaison's row-by-row look, which the list's bulk
- * confirm makes cheap.
+ * confirm makes cheap. An admin may instead map a source-status column and
+ * initialize historical rows in the mapped status (ADR 0022).
  */
 import ExcelJS from "exceljs";
 import { and, desc, eq, notInArray } from "drizzle-orm";
@@ -31,7 +32,7 @@ import {
   type RowInput,
   type ValidatedRow,
 } from "@/domain/import";
-import { requirementCode } from "@/domain/model";
+import { requirementCode, type ExternalRef } from "@/domain/model";
 import { suggestPriority } from "@/domain/priority";
 import { ServiceError, userIsAdmin, type ServiceUser } from "./actor";
 import { liaisonIds, notify } from "./notify";
@@ -56,12 +57,50 @@ function cellText(value: ExcelJS.CellValue): string {
     const v = value as any;
     if (Array.isArray(v.richText)) return v.richText.map((r: any) => r.text).join("");
     if (v.result !== undefined) return cellText(v.result);
-    if (v.text !== undefined) return String(v.text);
+    if (v.text !== undefined) return cellText(v.text);
     if (v.error) return "";
   }
   return String(value).trim();
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
+
+function cellLink(cell: ExcelJS.Cell): string | undefined {
+  const direct = cell.hyperlink;
+  if (typeof direct === "string" && direct) return direct;
+  const value = cell.value;
+  if (value && typeof value === "object" && "hyperlink" in value) {
+    const link = (value as { hyperlink?: unknown }).hyperlink;
+    if (typeof link === "string" && link) return link;
+  }
+  return undefined;
+}
+
+function markdownText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[\\[\]`*_{}]/g, "\\$&");
+}
+
+function markdownUrl(url: string): string {
+  return url
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "%3C")
+    .replace(/>/g, "%3E")
+    .replace(/"/g, "%22")
+    .replace(/\\/g, "%5C")
+    .replace(/ /g, "%20")
+    .replace(/\t/g, "%09")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
+}
+
+/** A plus-one comment keeps a reference's display text and its destination. */
+function externalRefComment(ref: ExternalRef): string {
+  const text = markdownText(`${ref.label}：${ref.value}`);
+  return ref.url ? `[${text}](<${markdownUrl(ref.url)}>)` : text;
+}
 
 /** First sheet with a header row and at least one data row. */
 export async function parseWorkbook(
@@ -75,12 +114,18 @@ export async function parseWorkbook(
   }
   const sheetNames = wb.worksheets.map((ws) => ws.name);
   for (const ws of wb.worksheets) {
-    const lines: { rowNumber: number; cells: string[] }[] = [];
+    const lines: RowInput[] = [];
     ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
       const cells: string[] = [];
-      for (let c = 1; c <= Math.min(ws.columnCount, 30); c++)
-        cells.push(cellText(row.getCell(c).value));
-      if (cells.some((x) => x !== "")) lines.push({ rowNumber, cells });
+      const links: Record<number, string> = {};
+      for (let c = 1; c <= Math.min(ws.columnCount, 30); c++) {
+        const cell = row.getCell(c);
+        cells.push(cellText(cell.value));
+        const link = cellLink(cell);
+        if (link) links[c - 1] = link;
+      }
+      if (cells.some((x) => x !== ""))
+        lines.push({ rowNumber, cells, ...(Object.keys(links).length ? { links } : {}) });
     });
     if (lines.length < 2) continue;
     const [head, ...data] = lines;
@@ -97,6 +142,27 @@ export async function parseWorkbook(
 
 function allowedTeamIds(u: ServiceUser, allTeamIds: string[]): Set<string> {
   return new Set(userIsAdmin(u) ? allTeamIds : u.teams.filter((t) => t.isLiaison).map((t) => t.id));
+}
+
+function hasStatusMapping(mapping: ImportMappingInput): boolean {
+  return Object.values(mapping.columns).includes("status");
+}
+
+function assertHistoricalImport(u: ServiceUser, mapping: ImportMappingInput) {
+  const hasStatusValues = Object.keys(mapping.values.status ?? {}).length > 0;
+  if ((hasStatusMapping(mapping) || hasStatusValues) && !userIsAdmin(u)) {
+    throw new ServiceError("只有管理员可以按原状态导入");
+  }
+}
+
+/** The status column and its value mapping are deliberately not saved in a template. */
+function withoutStatus(mapping: ImportMappingInput): ImportMappingInput {
+  const columns = Object.fromEntries(
+    Object.entries(mapping.columns).filter(([, field]) => field !== "status"),
+  ) as Record<number, ImportField>;
+  const values = { ...mapping.values };
+  delete values.status;
+  return { columns, values };
 }
 
 async function loadJob(u: ServiceUser, id: string, tx: Executor = db, lock = false) {
@@ -125,10 +191,11 @@ export async function createImportJob(
     .select()
     .from(mappingTemplate)
     .where(eq(mappingTemplate.teamId, teamId));
-  const mapping: ImportMappingInput = {
+  const initial: ImportMappingInput = {
     columns: autoMapColumns(sheet.header, template?.headers),
     values: template?.values ?? {},
   };
+  const mapping = userIsAdmin(u) ? initial : withoutStatus(initial);
   const [job] = await db
     .insert(importJob)
     .values({
@@ -179,7 +246,7 @@ async function context(u: ServiceUser, defaultTeamId: string): Promise<ImportCon
 export async function getImportReview(u: ServiceUser, id: string) {
   const job = await loadJob(u, id);
   const ctx = await context(u, job.teamId);
-  const validated = validateRows(job.rows, job.mapping, ctx);
+  const validated = validateRows(job.rows, job.mapping, ctx, job.header);
   const summary = {
     total: validated.length,
     ok: validated.filter((v) => v.outcome === "ok").length,
@@ -196,6 +263,7 @@ export async function updateMapping(
   mapping: ImportMappingInput,
   saveTemplate: boolean,
 ) {
+  assertHistoricalImport(u, mapping);
   // Locked, like updateRow: both rewrite the job's JSON, and without the lock
   // one save could overwrite the other's change with an older copy.
   const job = await db.transaction(async (tx) => {
@@ -215,17 +283,18 @@ export async function updateMapping(
     return job;
   });
   if (saveTemplate) {
+    const templateMapping = withoutStatus(mapping);
     const headers: Record<string, ImportField> = {};
-    for (const [i, field] of Object.entries(mapping.columns)) {
+    for (const [i, field] of Object.entries(templateMapping.columns)) {
       const h = job.header[Number(i)];
       if (h) headers[h] = field;
     }
     await db
       .insert(mappingTemplate)
-      .values({ teamId: job.teamId, headers, values: mapping.values, updatedById: u.id })
+      .values({ teamId: job.teamId, headers, values: templateMapping.values, updatedById: u.id })
       .onConflictDoUpdate({
         target: mappingTemplate.teamId,
-        set: { headers, values: mapping.values, updatedById: u.id },
+        set: { headers, values: templateMapping.values, updatedById: u.id },
       });
   }
 }
@@ -236,6 +305,9 @@ export async function updateRow(
   rowNumber: number,
   patch: { overrides?: RowInput["overrides"]; resolution?: RowInput["resolution"] | null },
 ) {
+  if (patch.overrides?.status !== undefined && !userIsAdmin(u)) {
+    throw new ServiceError("只有管理员可以按原状态导入");
+  }
   await db.transaction(async (tx) => {
     const job = await loadJob(u, id, tx, true);
     if (job.status === "done") throw new ServiceError("该导入已完成");
@@ -257,6 +329,10 @@ export async function updateRow(
 export async function commitImport(u: ServiceUser, id: string) {
   const { job, validated, summary } = await getImportReview(u, id);
   if (job.status === "done") throw new ServiceError("该导入已完成");
+  assertHistoricalImport(u, job.mapping);
+  if (!userIsAdmin(u) && validated.some((v) => v.values.status !== "submitted")) {
+    throw new ServiceError("只有管理员可以按原状态导入");
+  }
   const orphans = orphanedMerges(validated);
   if (orphans.length > 0) {
     const [row, target] = orphans[0];
@@ -283,6 +359,7 @@ export async function commitImport(u: ServiceUser, id: string) {
     let imported = 0;
     let plusOnes = 0;
     const teams = new Map<string, number>();
+    const byStatus: Partial<Record<ValidatedRow["values"]["status"], number>> = {};
     for (const v of validated) {
       if (v.outcome === "ok") {
         const merged = mergedInto.get(v.rowNumber) ?? [];
@@ -295,6 +372,10 @@ export async function commitImport(u: ServiceUser, id: string) {
         ]
           .filter(Boolean)
           .join("\n\n");
+        const externalRefs = [
+          v.values.externalRefs,
+          ...merged.map((m) => m.values.externalRefs),
+        ].flat();
         const { score, priority } = suggestPriority(v.values);
         const submitterId = v.values.submitterId ?? u.id;
         const [row] = await tx
@@ -308,11 +389,12 @@ export async function commitImport(u: ServiceUser, id: string) {
             urgency: v.values.urgency,
             suggestedScore: score,
             suggestedPriority: priority,
-            status: "submitted",
+            status: v.values.status,
             submitterId,
             onBehalfOf: v.values.submitterId ? null : v.values.submitterText,
             teamId: v.values.teamId!,
             expectedDate: v.values.expectedDate,
+            externalRefs,
             submittedAt: new Date(),
           })
           .returning({ id: requirement.id });
@@ -320,8 +402,13 @@ export async function commitImport(u: ServiceUser, id: string) {
           requirementId: row.id,
           actorId: u.id,
           action: "import",
-          toStatus: "submitted",
-          data: { importJobId: job.id, fileName: job.fileName, rowNumber: v.rowNumber },
+          toStatus: v.values.status,
+          data: {
+            importJobId: job.id,
+            fileName: job.fileName,
+            rowNumber: v.rowNumber,
+            sourceStatus: v.values.sourceStatus,
+          },
         });
         await tx
           .insert(watcher)
@@ -329,7 +416,10 @@ export async function commitImport(u: ServiceUser, id: string) {
             [...new Set([submitterId, u.id])].map((userId) => ({ requirementId: row.id, userId })),
           )
           .onConflictDoNothing();
-        teams.set(v.values.teamId!, (teams.get(v.values.teamId!) ?? 0) + 1);
+        byStatus[v.values.status] = (byStatus[v.values.status] ?? 0) + 1;
+        if (v.values.status === "submitted") {
+          teams.set(v.values.teamId!, (teams.get(v.values.teamId!) ?? 0) + 1);
+        }
         imported++;
       } else if (v.resolution === "plus_one" && v.duplicate) {
         const supporter = v.values.submitterId ?? u.id;
@@ -339,10 +429,13 @@ export async function commitImport(u: ServiceUser, id: string) {
           .values({ requirementId: v.duplicate.id, userId: supporter, note })
           .onConflictDoNothing()
           .returning();
+        const refs = v.values.externalRefs.map(externalRefComment).join("\n");
         await tx.insert(comment).values({
           requirementId: v.duplicate.id,
           authorId: u.id,
-          bodyMd: `${note}${v.values.description ? `\n\n${v.values.description}` : ""}`,
+          bodyMd: [note, v.values.description, refs ? `外部引用：\n${refs}` : ""]
+            .filter(Boolean)
+            .join("\n\n"),
         });
         if (added.length) {
           await tx
@@ -367,7 +460,7 @@ export async function commitImport(u: ServiceUser, id: string) {
       );
     }
     const skipped = validated.length - imported - plusOnes;
-    const outcome = { imported, skipped, plusOnes };
+    const outcome = { imported, skipped, plusOnes, byStatus };
     await tx
       .update(importJob)
       .set({ status: "done", result: outcome })

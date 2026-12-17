@@ -96,6 +96,13 @@ export const REQUIREMENT_TYPE_LABEL: Record<RequirementType, string> = {
   compliance: "合规与安全",
 };
 
+/** A reference kept from the system that supplied an imported requirement. */
+export interface ExternalRef {
+  label: string;
+  value: string;
+  url: string | null;
+}
+
 export const MODULES = ["mr", "repo", "pipeline", "artifact", "issue", "other"] as const;
 export type PlatformModule = (typeof MODULES)[number];
 export const MODULE_LABEL: Record<PlatformModule, string> = {

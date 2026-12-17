@@ -1,0 +1,1 @@
+ALTER TABLE "requirement" ADD COLUMN "external_refs" jsonb DEFAULT '[]'::jsonb NOT NULL;

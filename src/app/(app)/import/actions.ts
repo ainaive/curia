@@ -4,8 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ActionResult } from "@/components/curia/action-form";
 import { IMPORT_FIELDS, type ImportField, type ImportMappingInput } from "@/domain/import";
-import { requireUser } from "@/lib/auth/session";
+import { requireAdmin, requireUser } from "@/lib/auth/session";
 import { ServiceError } from "@/server/actor";
+import { createRequestingTeams } from "@/server/admin";
 import { commitImport, updateMapping, updateRow } from "@/server/import";
 
 function fail(error: unknown): ActionResult {
@@ -25,8 +26,10 @@ export async function saveMappingAction(_: ActionResult, form: FormData): Promis
   for (const [name, raw] of form.entries()) {
     const value = String(raw);
     if (name.startsWith("col:") && isField(value)) {
-      if (used.has(value)) return { ok: false, message: "每个 Curia 字段只能对应一列" };
-      used.add(value);
+      if (value !== "externalRefs") {
+        if (used.has(value)) return { ok: false, message: "每个 Curia 字段只能对应一列" };
+        used.add(value);
+      }
       mapping.columns[Number(name.slice(4))] = value;
     }
     if (name.startsWith("val:") && value) {
@@ -44,6 +47,28 @@ export async function saveMappingAction(_: ActionResult, form: FormData): Promis
   }
   revalidatePath(`/import/${id}`);
   return { ok: true, message: "已应用字段映射" };
+}
+
+export async function createImportTeamsAction(
+  _: ActionResult,
+  form: FormData,
+): Promise<ActionResult> {
+  const user = await requireAdmin();
+  const id = String(form.get("id"));
+  const names = form.getAll("team").map(String);
+  try {
+    const result = await createRequestingTeams(user, names);
+    revalidatePath(`/import/${id}`);
+    revalidatePath("/", "layout");
+    return {
+      ok: true,
+      message: result.created.length
+        ? `已创建 ${result.created.length} 个团队`
+        : "没有新的团队需要创建",
+    };
+  } catch (error) {
+    return fail(error);
+  }
 }
 
 export async function updateRowAction(_: ActionResult, form: FormData): Promise<ActionResult> {

@@ -117,7 +117,7 @@ export async function createRequirement(
         submitterId: user.id,
         onBehalfOf: onBehalfOf ?? null,
         teamId: input.teamId,
-        expectedDate: input.expectedDate,
+        expectedDate: input.expectedDate ?? null,
       })
       .returning();
     await tx.insert(requirementEvent).values({
@@ -164,7 +164,7 @@ export async function updateRequirement(user: ServiceUser, id: string, input: Re
         urgencyReason: input.urgencyReason ?? null,
         ...scoreFields(input),
         teamId: input.teamId,
-        expectedDate: input.expectedDate,
+        expectedDate: input.expectedDate ?? null,
       })
       .where(eq(requirement.id, id));
     await tx.insert(requirementEvent).values({

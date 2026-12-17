@@ -60,7 +60,9 @@ The `requirement` row holds:
 
 - **Identity:** `seq`, an identity column behind the public code (`requirementCode()` →
   `CUR-0042`).
-- **Content:** `title`, `description_md`, `type`, `modules[]`, `expected_date`.
+- **Content:** `title`, `description_md`, `type`, `modules[]`, `expected_date`, and `external_refs`
+  (imported references such as 驺吾编号, RR单 or a source issue link, each with its label, raw
+  value and optional Excel hyperlink).
 - **Scoring inputs:** `value` (1–5), `impact`, `urgency` and `urgency_reason`, plus the
   computed `suggested_score` and `suggested_priority`.
 - **RAT outcome:** `confirmed_priority`, `deferred_until`, `duplicate_of_id`, `appeal_used`.
@@ -80,12 +82,12 @@ The `requirement` row holds:
 
 ### Import, jobs and notifications
 
-| Table              | Purpose                                                                                                                                                                             |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `import_job`       | Excel wizard state: `header`, `mapping` and `rows` as jsonb; `status` is `mapping`, `review` or `done`; `result` holds the counts. A refresh loses nothing                          |
-| `mapping_template` | One saved column and value mapping per team, keyed by header text so it survives reordered columns                                                                                  |
-| `job`              | The outbox: `kind`, `payload`, unique `dedupe_key`, `status` (`pending`, `running`, `done` or `failed`), `attempts`, `rerun`, `run_after`, `locked_at`, `claim_token`, `last_error` |
-| `notification`     | In-app notifications: `kind`, `title`, `body`, `read_at`. Indexed on `(user_id, read_at)` for the unread badge                                                                      |
+| Table              | Purpose                                                                                                                                                                                  |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `import_job`       | Excel wizard state: `header`, `mapping` and `rows` as jsonb; `status` is `mapping`, `review` or `done`; `result` holds the counts and per-status import summary. A refresh loses nothing |
+| `mapping_template` | One saved column and value mapping per team, keyed by header text so it survives reordered columns                                                                                       |
+| `job`              | The outbox: `kind`, `payload`, unique `dedupe_key`, `status` (`pending`, `running`, `done` or `failed`), `attempts`, `rerun`, `run_after`, `locked_at`, `claim_token`, `last_error`      |
+| `notification`     | In-app notifications: `kind`, `title`, `body`, `read_at`. Indexed on `(user_id, read_at)` for the unread badge                                                                           |
 
 ## Conventions
 

@@ -109,6 +109,8 @@ function describeEvent(e: RequirementDetail["events"][number], releaseNames: Map
       return "已创建 AtomGit Issue";
     case "atomgit.issue_closed":
       return `AtomGit Issue 已关闭：${String(data.team ?? "")}`;
+    case "import":
+      return data.sourceStatus ? `历史导入（原状态：${String(data.sourceStatus)}）` : "Excel 导入";
     default:
       return ACTION_LABEL[e.action as keyof typeof ACTION_LABEL] ?? e.action;
   }
@@ -291,6 +293,32 @@ export default async function RequirementDetailPage(props: PageProps<"/requireme
                 </div>
               )}
             </Card>
+
+            {r.externalRefs.length > 0 && (
+              <Card title="外部引用">
+                <dl className="flex flex-col gap-3 text-sm">
+                  {r.externalRefs.map((ref, index) => (
+                    <div key={`${ref.label}-${index}`} className="flex flex-col gap-1">
+                      <dt className="text-muted-foreground">{ref.label}</dt>
+                      <dd className="break-words whitespace-pre-wrap">
+                        {ref.url ? (
+                          <a
+                            href={ref.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-primary"
+                          >
+                            {ref.value}
+                          </a>
+                        ) : (
+                          ref.value
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </Card>
+            )}
 
             {decision && (
               <Card

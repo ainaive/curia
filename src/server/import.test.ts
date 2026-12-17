@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { mappingTemplate, plusOne, requirement, requirementEvent } from "@/db/schema";
-import { buildSampleWorkbook } from "../../test/sample-import";
+import {
+  comment,
+  mappingTemplate,
+  notification,
+  plusOne,
+  requirement,
+  requirementEvent,
+} from "@/db/schema";
+import { buildHistoryWorkbook, buildSampleWorkbook, HISTORY_ROWS } from "../../test/sample-import";
 import { buildErrorReport } from "./excel";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import {
@@ -86,7 +93,7 @@ describe("import flow", () => {
     expect(review.summary).toMatchObject({ ok: 7, error: 0, duplicate: 0 });
 
     const result = await commitImport(w.liaison, id);
-    expect(result).toEqual({ imported: 7, skipped: 2, plusOnes: 1 });
+    expect(result).toEqual({ imported: 7, skipped: 2, plusOnes: 1, byStatus: { submitted: 7 } });
 
     const rows = await db.select().from(requirement).where(eq(requirement.status, "submitted"));
     expect(rows).toHaveLength(7);
@@ -196,5 +203,152 @@ describe("import flow", () => {
     const second = await startJob();
     const next = await getImportReview(w.liaison, second);
     expect(next.job.mapping.values).toEqual({ team: { 支付组: w.pay } });
+  });
+
+  test("historical import maps source statuses, external refs and hyperlinks", async () => {
+    const { sheet } = await parseWorkbook(await buildHistoryWorkbook());
+    const id = await createImportJob(w.admin, {
+      teamId: w.pay,
+      fileName: "历史需求表.xlsx",
+      sheet,
+    });
+    let review = await getImportReview(w.admin, id);
+    expect(review.job.mapping.columns).toMatchObject({
+      0: "externalRefs",
+      1: "titleFallback",
+      2: "team",
+      3: "title",
+      4: "status",
+      5: "externalRefs",
+      6: "externalRefs",
+    });
+    expect(review.job.rows[0].links?.[5]).toBe("https://example.com/rr/1");
+    expect(review.summary.error).toBe(2); // 已完成 is not a Curia status yet
+
+    await updateMapping(
+      w.admin,
+      id,
+      {
+        ...review.job.mapping,
+        values: { status: { 已完成: "delivered" } },
+      },
+      false,
+    );
+    review = await getImportReview(w.admin, id);
+    expect(review.summary).toMatchObject({ ok: 3, error: 0, duplicate: 0 });
+
+    const result = await commitImport(w.admin, id);
+    expect(result).toEqual({
+      imported: 3,
+      skipped: 0,
+      plusOnes: 0,
+      byStatus: { delivered: 2, submitted: 1 },
+    });
+
+    const rows = await db.select().from(requirement);
+    const done = rows.find((r) => r.title === "交易流水导出支持 CSV 分片")!;
+    expect(done.status).toBe("delivered");
+    expect(done.expectedDate).toBeNull();
+    expect(done.externalRefs).toEqual([
+      { label: "驺吾编号", value: "G-1", url: null },
+      { label: "RR单", value: "RR-1", url: "https://example.com/rr/1" },
+      {
+        label: "用户issue",
+        value: "https://gitcode.example/issues/1",
+        url: "https://gitcode.example/issues/1",
+      },
+    ]);
+    const fallback = rows.find((r) => r.title === "驺吾标题备用")!;
+    expect(fallback.status).toBe("delivered");
+
+    const event = (
+      await db.select().from(requirementEvent).where(eq(requirementEvent.requirementId, done.id))
+    ).find((e) => e.action === "import")!;
+    expect(event.toStatus).toBe("delivered");
+    expect(event.data).toMatchObject({ sourceStatus: "已完成" });
+    // Only the submitted row notifies the team's liaison.
+    expect(await db.select().from(notification)).toHaveLength(1);
+  });
+
+  test("completed historical rows do not notify team liaisons", async () => {
+    const { sheet } = await parseWorkbook(await buildHistoryWorkbook([HISTORY_ROWS[0]]));
+    const id = await createImportJob(w.admin, {
+      teamId: w.pay,
+      fileName: "历史需求表.xlsx",
+      sheet,
+    });
+    const { job } = await getImportReview(w.admin, id);
+    await updateMapping(
+      w.admin,
+      id,
+      { ...job.mapping, values: { status: { 已完成: "delivered" } } },
+      false,
+    );
+    await commitImport(w.admin, id);
+    expect(await db.select().from(notification)).toEqual([]);
+  });
+
+  test("only admins may map a source status", async () => {
+    const { sheet } = await parseWorkbook(await buildHistoryWorkbook());
+    const id = await createImportJob(w.liaison, {
+      teamId: w.pay,
+      fileName: "历史需求表.xlsx",
+      sheet,
+    });
+    const { job } = await getImportReview(w.liaison, id);
+    expect(Object.values(job.mapping.columns)).not.toContain("status");
+    await expect(
+      updateRow(w.liaison, id, 2, { overrides: { status: "delivered" } }),
+    ).rejects.toThrow("只有管理员");
+    await expect(
+      updateMapping(
+        w.liaison,
+        id,
+        {
+          ...job.mapping,
+          columns: { ...job.mapping.columns, 4: "status" },
+          values: { status: { 已完成: "delivered" } },
+        },
+        false,
+      ),
+    ).rejects.toThrow("只有管理员");
+  });
+
+  test("plus-one comments keep reference links", async () => {
+    const { sheet } = await parseWorkbook(
+      await buildHistoryWorkbook([
+        [
+          "G-9",
+          "",
+          "支付中台",
+          "MR 支持多人会签审批",
+          "",
+          "RR-9",
+          "https://example.com/a>b?x=&copy;",
+        ],
+        ["", "", "支付中台", "支付回调签名校验工具", "", "", ""],
+      ]),
+    );
+    const id = await createImportJob(w.admin, {
+      teamId: w.pay,
+      fileName: "历史需求表.xlsx",
+      sheet,
+    });
+    const review = await getImportReview(w.admin, id);
+    expect(review.summary.duplicate).toBe(1);
+    await updateRow(w.admin, id, 2, { resolution: "plus_one" });
+    const result = await commitImport(w.admin, id);
+    expect(result.plusOnes).toBe(1);
+
+    const [added] = await db.select().from(comment);
+    expect(added.bodyMd).toContain("[RR单：RR-9](<https://example.com/rr/1>)");
+    expect(added.bodyMd).toContain(
+      "[用户issue：https://example.com/a&gt;b?x=&amp;copy;](<https://example.com/a%3Eb?x=&amp;copy;>)",
+    );
+    const [target] = await db
+      .select()
+      .from(requirement)
+      .where(eq(requirement.title, "MR 支持多人会签审批"));
+    expect(target.externalRefs).toEqual([]);
   });
 });

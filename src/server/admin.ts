@@ -3,8 +3,9 @@
  * Callers pass the signed-in user; every function re-checks permissions.
  */
 import { and, eq, ne, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { db, type Executor } from "@/db";
 import { devTeam, release, requestingTeam, requirement, teamMember, user } from "@/db/schema";
+import { teamExactKey } from "@/domain/import";
 import { RELEASE_STATUSES, ROLES, type ReleaseStatus, type Role } from "@/domain/model";
 import { ServiceError, userIsAdmin, userIsRat, type ServiceUser } from "./actor";
 import { enqueueJob } from "./jobs";
@@ -35,25 +36,73 @@ async function unique<T>(fn: () => Promise<T>, message: string): Promise<T> {
   }
 }
 
+/** Serializes case-insensitive team-name changes. */
+async function lockTeamNames(tx: Executor) {
+  await tx.execute(sql`select pg_advisory_xact_lock(4242002)`);
+}
+
 // ---------------------------------------------------------------------------
 // Requesting teams and membership
 
 export async function createRequestingTeam(u: ServiceUser, teamName: string) {
   assertAdmin(u);
   const n = name(teamName, "团队名称");
-  return unique(
-    () => db.insert(requestingTeam).values({ name: n }).returning(),
-    `团队「${n}」已存在`,
-  );
+  return db.transaction(async (tx) => {
+    await lockTeamNames(tx);
+    const existing = await tx.select({ name: requestingTeam.name }).from(requestingTeam);
+    if (existing.some((t) => teamExactKey(t.name) === teamExactKey(n))) {
+      throw new ServiceError(`团队「${n}」已存在`);
+    }
+    return unique(
+      () => tx.insert(requestingTeam).values({ name: n }).returning(),
+      `团队「${n}」已存在`,
+    );
+  });
+}
+
+/** Creates teams for several exact names, ignoring case-insensitive duplicates. */
+export async function createRequestingTeams(u: ServiceUser, teamNames: string[]) {
+  assertAdmin(u);
+  const unique = new Map<string, string>();
+  for (const raw of teamNames) {
+    const n = name(raw, "团队名称");
+    const key = teamExactKey(n);
+    unique.set(key, unique.get(key) ?? n);
+  }
+  if (unique.size === 0) throw new ServiceError("请选择要创建的团队");
+  return db.transaction(async (tx) => {
+    await lockTeamNames(tx);
+    const existing = await tx.select({ name: requestingTeam.name }).from(requestingTeam);
+    const existingKeys = new Set(existing.map((t) => teamExactKey(t.name)));
+    const toCreate = [...unique.entries()]
+      .filter(([key]) => !existingKeys.has(key))
+      .map(([, teamName]) => teamName);
+    if (toCreate.length === 0) return { created: [] as string[] };
+    const inserted = await tx
+      .insert(requestingTeam)
+      .values(toCreate.map((teamName) => ({ name: teamName })))
+      .onConflictDoNothing()
+      .returning({ name: requestingTeam.name });
+    return { created: inserted.map((t) => t.name) };
+  });
 }
 
 export async function renameRequestingTeam(u: ServiceUser, id: string, teamName: string) {
   assertAdmin(u);
   const n = name(teamName, "团队名称");
-  await unique(
-    () => db.update(requestingTeam).set({ name: n }).where(eq(requestingTeam.id, id)),
-    `团队「${n}」已存在`,
-  );
+  await db.transaction(async (tx) => {
+    await lockTeamNames(tx);
+    const existing = await tx
+      .select({ id: requestingTeam.id, name: requestingTeam.name })
+      .from(requestingTeam);
+    if (existing.some((t) => t.id !== id && teamExactKey(t.name) === teamExactKey(n))) {
+      throw new ServiceError(`团队「${n}」已存在`);
+    }
+    await unique(
+      () => tx.update(requestingTeam).set({ name: n }).where(eq(requestingTeam.id, id)),
+      `团队「${n}」已存在`,
+    );
+  });
 }
 
 /** Adds a member by AtomGit login. The person must have signed in to Curia once. */

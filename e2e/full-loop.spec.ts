@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { buildSampleWorkbook } from "../test/sample-import";
+import { buildHistoryWorkbook, buildSampleWorkbook } from "../test/sample-import";
 import { closeIssue, fakeState, resetFakeAtomgit, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
@@ -177,4 +177,40 @@ test("a liaison imports a spreadsheet, resolving errors and duplicates", async (
 
   await page.getByRole("link", { name: "去确认导入的需求" }).click();
   await expect(page.getByRole("link", { name: "交易流水导出支持 CSV 分片" })).toBeVisible();
+});
+
+test("an admin imports historical rows and keeps saved status mappings", async ({
+  browser,
+}, info) => {
+  const file = path.join(info.outputDir, "历史需求表.xlsx");
+  await fs.mkdir(info.outputDir, { recursive: true });
+  await fs.writeFile(
+    file,
+    Buffer.from(
+      await buildHistoryWorkbook([
+        ["", "", "支付中台", "企业版历史交付能力", "已完成", "", ""],
+        ["", "", "支付中台", "历史开发中能力", "开发中", "", ""],
+      ]),
+    ),
+  );
+
+  const page = await signIn(browser, "admin");
+  await page.goto("/import");
+  await page.locator('input[type="file"]').setInputFiles(file);
+  await page.getByRole("button", { name: "上传并识别字段" }).click();
+  await expect(page).toHaveURL(/\/import\/[0-9a-f-]+$/);
+
+  const statusSelect = (raw: string) =>
+    page.locator("label", { hasText: raw }).locator('select[name^="val:status:"]');
+  await statusSelect("已完成").selectOption({ label: "已交付" });
+  await page.getByRole("button", { name: "下一步：预览与校验" }).click();
+  await expect(statusSelect("已完成")).toHaveValue("delivered");
+
+  await statusSelect("开发中").selectOption({ label: "已排期" });
+  await page.getByRole("button", { name: "重新应用映射" }).click();
+  await expect(page.getByRole("button", { name: "确认导入 2 条" })).toBeEnabled();
+  await page.getByRole("button", { name: "确认导入 2 条" }).click();
+
+  await expect(page.getByText("已导入 2 条需求")).toBeVisible();
+  await expect(page.getByRole("link", { name: "去确认导入的需求" })).toHaveCount(0);
 });

@@ -18,6 +18,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   DecisionOutcome,
+  ExternalRef,
   Impact,
   PlatformModule,
   Priority,
@@ -143,6 +144,8 @@ export const requirement = pgTable(
       .references(() => requestingTeam.id),
     expectedDate: date("expected_date", { mode: "string" }),
     releaseId: text("release_id").references(() => release.id, { onDelete: "set null" }),
+    /** References from the source system, kept for imported requirements. */
+    externalRefs: jsonb("external_refs").$type<ExternalRef[]>().default([]).notNull(),
     appealUsed: boolean("appeal_used").default(false).notNull(),
     duplicateOfId: text("duplicate_of_id"),
     deferredUntil: date("deferred_until", { mode: "string" }),
@@ -336,7 +339,12 @@ export const importJob = pgTable("import_job", {
   mapping: jsonb("mapping").$type<ImportMapping>().notNull(),
   rows: jsonb("rows").$type<ImportRow[]>().notNull(),
   status: text("status").$type<"mapping" | "review" | "done">().default("mapping").notNull(),
-  result: jsonb("result").$type<{ imported: number; skipped: number; plusOnes: number }>(),
+  result: jsonb("result").$type<{
+    imported: number;
+    skipped: number;
+    plusOnes: number;
+    byStatus?: Partial<Record<Status, number>>;
+  }>(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

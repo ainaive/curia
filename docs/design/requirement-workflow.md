@@ -135,9 +135,11 @@ It runs after a release is marked 已发布 and after each issue state change.
 | Anyone else                      | `submitted`      | –                  | the team's liaisons (`needs_confirmation`) |
 
 RAT members, the RAT chair and admins may also file for any team, not just their own. The form
-then offers an optional 代谁提交 field, stored in `on_behalf_of`. Excel imports never bypass
-confirmation: imported rows always land in `submitted`, even when a liaison imports them
-([ADR 0018](../adr/0018-confirmation-bypass.md)).
+then offers an optional 代谁提交 field, stored in `on_behalf_of`. Ordinary Excel imports never
+bypass confirmation: imported rows land in `submitted`, even when a liaison imports them
+([ADR 0018](../adr/0018-confirmation-bypass.md)). An admin importing a historical tracker can
+explicitly map the source status and initialize a row in another state
+([ADR 0022](../adr/0022-historical-excel-import.md)).
 
 ### Who may edit content
 
@@ -208,7 +210,7 @@ the watchers and the team's liaisons.
 | submit / resubmit landing in `submitted`      | team liaisons                          | `needs_confirmation` |
 | privileged submit (RAT / admin)               | team liaisons                          | `filed_for_team`     |
 | `submitted` requirement moved to another team | new team's liaisons                    | `needs_confirmation` |
-| Excel import committed                        | liaisons of each team                  | `needs_confirmation` |
+| Excel import committed into `submitted`       | liaisons of each team                  | `needs_confirmation` |
 | confirm                                       | submitter                              | `confirmed`          |
 | return                                        | submitter (reason as body)             | `returned`           |
 | decide                                        | audience                               | `decision.<outcome>` |

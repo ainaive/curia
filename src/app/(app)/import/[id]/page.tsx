@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import {
   IMPORT_FIELD_LABEL,
   IMPORT_FIELDS,
-  unrecognisedValues,
+  IMPORT_TARGET_STATUSES,
+  valueMappingRows,
   type ValidatedRow,
 } from "@/domain/import";
 import {
@@ -16,6 +17,7 @@ import {
   IMPACTS,
   REQUIREMENT_TYPE_LABEL,
   REQUIREMENT_TYPES,
+  STATUS_LABEL,
   URGENCIES,
   URGENCY_LABEL,
   VALUE_LABEL,
@@ -24,7 +26,12 @@ import { requireUser } from "@/lib/auth/session";
 import { cn } from "@/lib/utils";
 import { ServiceError } from "@/server/actor";
 import { getImportReview } from "@/server/import";
-import { commitImportAction, saveMappingAction, updateRowAction } from "../actions";
+import {
+  commitImportAction,
+  createImportTeamsAction,
+  saveMappingAction,
+  updateRowAction,
+} from "../actions";
 
 // Per-user and session-dependent: see the note in (app)/layout.tsx.
 export const instant = false;
@@ -85,6 +92,8 @@ function valueOptions(field: string, teams: { id: string; name: string }[]) {
       return URGENCIES.map((v) => ({ value: v, label: URGENCY_LABEL[v] }));
     case "type":
       return REQUIREMENT_TYPES.map((v) => ({ value: v, label: REQUIREMENT_TYPE_LABEL[v] }));
+    case "status":
+      return IMPORT_TARGET_STATUSES.map((v) => ({ value: v, label: STATUS_LABEL[v] }));
     default:
       return [1, 2, 3, 4, 5].map((v) => ({ value: String(v), label: `${v} ${VALUE_LABEL[v]}` }));
   }
@@ -152,7 +161,7 @@ function RowActions({ id, v }: { id: string; v: ValidatedRow }) {
       {v.errors.map((e) => (
         <div key={e.field + e.message} className="text-xs text-destructive">
           {e.message}
-          {e.field !== "team" && (
+          {e.field !== "team" && e.field !== "status" && (
             <ActionForm
               action={updateRowAction}
               resetOnSuccess={false}
@@ -227,6 +236,8 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
     throw error;
   }
   const { job, ctx, validated, summary } = review;
+  const isAdmin = user.roles.includes("admin");
+  const fieldOptions = IMPORT_FIELDS.filter((f) => isAdmin || f !== "status");
   const view: View = (Object.keys(VIEWS) as View[]).includes(params.view as View)
     ? (params.view as View)
     : "issues";
@@ -237,7 +248,10 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
         ? v.outcome === "error" || v.outcome === "duplicate"
         : v.outcome === view,
   );
-  const unrecognised = unrecognisedValues(job.rows, job.mapping, ctx);
+  const valueRows = valueMappingRows(job.rows, job.mapping, ctx);
+  const unmappedTeams = valueRows
+    .filter((row) => row.field === "team" && !row.value)
+    .map((row) => row.raw);
   const samples = (col: number) =>
     job.rows
       .map((r) => r.cells[col])
@@ -259,14 +273,28 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
           <PageTitle title="导入完成" description={job.fileName} />
           <section className="rounded-xl border bg-card p-6 text-sm">
             <p>
-              已导入 <b className="num">{job.result?.imported ?? 0}</b>{" "}
-              条需求（待接口人确认），为已有需求 +1{" "}
-              <b className="num">{job.result?.plusOnes ?? 0}</b> 条，跳过{" "}
+              已导入 <b className="num">{job.result?.imported ?? 0}</b> 条需求
+              {job.result?.byStatus &&
+                Object.entries(job.result.byStatus).length > 0 &&
+                `（${Object.entries(job.result.byStatus)
+                  .map(
+                    ([status, count]) =>
+                      `${STATUS_LABEL[status as keyof typeof STATUS_LABEL]} ${count}`,
+                  )
+                  .join("、")}）`}
+              ，为已有需求 +1 <b className="num">{job.result?.plusOnes ?? 0}</b> 条，跳过{" "}
               <b className="num">{job.result?.skipped ?? 0}</b> 条。
             </p>
             <div className="mt-4 flex gap-3">
-              <Button asChild>
-                <Link href="/requirements?tab=confirm">去确认导入的需求</Link>
+              {(job.result?.byStatus
+                ? (job.result.byStatus.submitted ?? 0)
+                : (job.result?.imported ?? 0)) > 0 && (
+                <Button asChild>
+                  <Link href="/requirements?tab=confirm">去确认导入的需求</Link>
+                </Button>
+              )}
+              <Button asChild variant="outline">
+                <Link href="/requirements">查看需求列表</Link>
               </Button>
               <Button asChild variant="outline">
                 <Link href="/import">继续导入</Link>
@@ -330,10 +358,10 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
                           className={selectCls}
                         >
                           <option value="">不导入</option>
-                          {IMPORT_FIELDS.map((f) => (
+                          {fieldOptions.map((f) => (
                             <option key={f} value={f}>
                               {IMPORT_FIELD_LABEL[f]}
-                              {f === "title" || f === "expectedDate" ? " *" : ""}
+                              {f === "title" ? " *" : ""}
                             </option>
                           ))}
                         </select>
@@ -344,35 +372,33 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
               </table>
             </div>
 
-            {Object.keys(unrecognised).length > 0 && (
+            {valueRows.length > 0 && (
               <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-4">
-                <h3 className="text-sm font-semibold text-[#92400E]">值映射：以下值无法自动识别</h3>
+                <h3 className="text-sm font-semibold text-[#92400E]">
+                  值映射：未识别的值，以及已保存的选择
+                </h3>
                 <div className="mt-3 flex flex-col gap-2">
-                  {Object.entries(unrecognised).flatMap(([field, values]) =>
-                    values!.map((raw) => (
-                      <label
-                        key={`${field}:${raw}`}
-                        className="flex flex-wrap items-center gap-2 text-sm"
+                  {valueRows.map(({ field, raw, value }) => (
+                    <label
+                      key={`${field}:${raw}`}
+                      className="flex flex-wrap items-center gap-2 text-sm"
+                    >
+                      <span className="text-muted-foreground">{IMPORT_FIELD_LABEL[field]}</span>
+                      <b>「{raw}」</b>→
+                      <select
+                        name={`val:${field}:${encodeURIComponent(raw)}`}
+                        defaultValue={value}
+                        className={selectCls}
                       >
-                        <span className="text-muted-foreground">
-                          {IMPORT_FIELD_LABEL[field as keyof typeof IMPORT_FIELD_LABEL]}
-                        </span>
-                        <b>「{raw}」</b>→
-                        <select
-                          name={`val:${field}:${encodeURIComponent(raw)}`}
-                          defaultValue=""
-                          className={selectCls}
-                        >
-                          <option value="">请选择</option>
-                          {valueOptions(field, ctx.teams).map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )),
-                  )}
+                        <option value="">请选择</option>
+                        {valueOptions(field, ctx.teams).map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
                 </div>
               </div>
             )}
@@ -392,6 +418,37 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
               </Button>
             </div>
           </ActionForm>
+          {isAdmin && unmappedTeams.length > 0 && (
+            <ActionForm
+              action={createImportTeamsAction}
+              resetOnSuccess={false}
+              className="mt-5 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-4"
+            >
+              <input type="hidden" name="id" value={job.id} />
+              <h3 className="text-sm font-semibold text-[#92400E]">
+                未匹配的团队值：可先创建团队，再在值映射中选择
+              </h3>
+              <p className="mt-1 text-xs leading-5 text-[#92400E]">
+                创建的团队不会自动添加成员或接口人；别名和“Ascend/Hispark”这类多值需要你决定对应关系。
+              </p>
+              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+                {unmappedTeams.map((raw) => (
+                  <label key={raw} className="flex items-center gap-1.5 text-sm">
+                    <input
+                      type="checkbox"
+                      name="team"
+                      value={raw}
+                      className="size-4 accent-primary"
+                    />
+                    {raw}
+                  </label>
+                ))}
+              </div>
+              <Button type="submit" variant="outline" size="sm" className="mt-3">
+                创建所选团队
+              </Button>
+            </ActionForm>
+          )}
         </section>
 
         {job.status === "review" && (
@@ -432,6 +489,7 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
                     <th>校验</th>
                     <th>标题</th>
                     <th>期望交付</th>
+                    <th>导入后状态</th>
                     <th>价值 / 影响 / 紧急</th>
                     <th>问题与处理</th>
                   </tr>
@@ -448,6 +506,7 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
                       </td>
                       <td className="max-w-[260px] font-medium">{v.values.title || "（空）"}</td>
                       <td className="num whitespace-nowrap">{v.values.expectedDate ?? "—"}</td>
+                      <td className="whitespace-nowrap">{STATUS_LABEL[v.values.status]}</td>
                       <td className="whitespace-nowrap">
                         {v.values.value} / {IMPACT_LABEL[v.values.impact]} /{" "}
                         {URGENCY_LABEL[v.values.urgency]}
@@ -459,7 +518,7 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
                   ))}
                   {shown.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="px-5 py-8 text-center text-muted-foreground">
+                      <td colSpan={7} className="px-5 py-8 text-center text-muted-foreground">
                         没有{VIEWS[view]}的行。
                       </td>
                     </tr>

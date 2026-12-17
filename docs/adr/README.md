@@ -27,3 +27,4 @@ backfilled from the commits that made each decision, and are dated by those comm
 | [0019](0019-demo-data-through-real-services.md)       | Demo data is played through the real services                                     | Accepted |
 | [0020](0020-real-postgres-and-fake-atomgit-tests.md)  | Tests run against real Postgres and a fake AtomGit, not mocks                     | Accepted |
 | [0021](0021-in-app-manual.md)                         | The Chinese manual lives in the repo and is served in the app                     | Accepted |
+| [0022](0022-historical-excel-import.md)               | Historical Excel imports may set the initial status                               | Accepted |
