@@ -1,12 +1,20 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import {
   buildHistoryWorkbook,
   buildProductLineWorkbook,
   buildSampleWorkbook,
 } from "../test/sample-import";
-import { closeIssue, fakeState, resetFakeAtomgit, signIn, waitForHydratedForm } from "./helpers";
+import {
+  appearsWithin,
+  closeIssue,
+  fakeState,
+  resetFakeAtomgit,
+  signIn,
+  waitForHydratedForm,
+} from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -225,8 +233,12 @@ test("an admin creates a product line and reuses a team alias on import", async 
   const teamName = "openJiuwen";
   const alias = "openjiuwen社区";
   const productLine = "计算产品线";
-  const title = "团队别名产品线需求";
+  // Withdrawn requirements stay searchable and feed duplicate detection, so
+  // a rerun's title must not score as similar to the old row. Detection starts
+  // at 0.3 and a long shared stem alone exceeds it, so the stem stays short.
+  const title = `别名 ${randomUUID()}`;
   const file = path.join(info.outputDir, "产品线与团队别名.xlsx");
+  let requirementUrl = "";
   await fs.mkdir(info.outputDir, { recursive: true });
   await fs.writeFile(
     file,
@@ -277,22 +289,32 @@ test("an admin creates a product line and reuses a team alias on import", async 
     await page.getByRole("link", { name: title }).click();
     await expect(page.getByText(teamName).first()).toBeVisible();
     await expect(page.getByText(productLine).first()).toBeVisible();
+    requirementUrl = page.url();
   } finally {
     // The imported requirement is visible to later specs: withdraw it. The
     // team, alias and product line have no delete action by design and stay.
     const page = await signIn(browser, "admin");
-    await page.goto(`/requirements?q=${encodeURIComponent(title)}`);
-    await page.getByRole("link", { name: title }).click();
-    await page.getByRole("button", { name: "撤回" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
-    await expect(page.getByText("已撤回").first()).toBeVisible();
+    if (requirementUrl) {
+      await page.goto(requirementUrl);
+      const withdraw = page.getByRole("button", { name: "撤回" });
+      // A server reset between runs can already have removed it; otherwise
+      // the page streams in, so give the button time to appear before
+      // deciding it is absent.
+      if (await appearsWithin(withdraw)) {
+        await waitForHydratedForm(withdraw);
+        await withdraw.click();
+        await page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
+        await expect(page.getByText("已撤回").first()).toBeVisible();
+      }
+    }
   }
 });
 
 test("an admin remembers a mapped team value as an alias", async ({ browser }, info) => {
   const alias = "支付团队E2E";
-  const title = "E2E alias capture regression";
+  const title = `记忆 ${randomUUID()}`;
   const file = path.join(info.outputDir, "记住团队别名.xlsx");
+  let requirementUrl = "";
   await fs.mkdir(info.outputDir, { recursive: true });
   await fs.writeFile(
     file,
@@ -318,6 +340,10 @@ test("an admin remembers a mapped team value as an alias", async ({ browser }, i
     await page.getByRole("button", { name: "下一步：预览与校验" }).click();
     await page.getByRole("button", { name: "确认导入 1 条" }).click();
     await expect(page.getByText("已导入 1 条需求")).toBeVisible();
+    await page.goto(`/requirements?q=${encodeURIComponent(title)}`);
+    await page.getByRole("link", { name: title }).click();
+    await expect(page.getByText(title).first()).toBeVisible();
+    requirementUrl = page.url();
 
     await page.goto("/admin/teams");
     const teamCard = page
@@ -328,17 +354,27 @@ test("an admin remembers a mapped team value as an alias", async ({ browser }, i
     // Withdraw the imported requirement and drop the alias, so later specs
     // see 支付中台 with its seeded spellings only.
     const page = await signIn(browser, "admin");
-    await page.goto(`/requirements?q=${encodeURIComponent(title)}`);
-    await page.getByRole("link", { name: title }).click();
-    await page.getByRole("button", { name: "撤回" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
-    await expect(page.getByText("已撤回").first()).toBeVisible();
+    if (requirementUrl) {
+      await page.goto(requirementUrl);
+      const withdraw = page.getByRole("button", { name: "撤回" });
+      // A server reset between runs can already have removed it.
+      if (await appearsWithin(withdraw)) {
+        await waitForHydratedForm(withdraw);
+        await withdraw.click();
+        await page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
+        await expect(page.getByText("已撤回").first()).toBeVisible();
+      }
+    }
 
     await page.goto("/admin/teams");
+    const removeAlias = page.getByRole("button", { name: `删除团队别名 ${alias}` });
     const teamCard = page
       .locator("section")
       .filter({ has: page.locator('input[name="name"][value="支付中台"]') });
-    await teamCard.getByRole("button", { name: `删除团队别名 ${alias}` }).click();
-    await expect(teamCard.getByText(alias, { exact: true })).toHaveCount(0);
+    if (await appearsWithin(removeAlias)) {
+      await waitForHydratedForm(page.locator("form").filter({ has: removeAlias }));
+      await teamCard.getByRole("button", { name: `删除团队别名 ${alias}` }).click();
+      await expect(teamCard.getByText(alias, { exact: true })).toHaveCount(0);
+    }
   }
 });

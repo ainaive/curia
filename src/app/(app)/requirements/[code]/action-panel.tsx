@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useFormAction } from "@/components/curia/use-form-action";
 import { Button } from "@/components/ui/button";
@@ -75,8 +75,13 @@ function QuickAction({
   variant?: "default" | "outline";
 }) {
   const { state, pending, onSubmit, formAction } = useTransitionForm();
+  const ref = useRef<HTMLFormElement>(null);
+  // Marks the form once React runs, like ActionForm, so tests can wait for it.
+  useEffect(() => {
+    ref.current?.setAttribute("data-hydrated", "true");
+  }, []);
   return (
-    <form action={formAction} onSubmit={onSubmit} className="contents">
+    <form ref={ref} action={formAction} onSubmit={onSubmit} className="contents">
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="kind" value={kind} />
       <Button type="submit" variant={variant} disabled={pending} className="h-10">
@@ -109,10 +114,16 @@ function DialogAction({
 }) {
   const [open, setOpen] = useState(false);
   const { state, pending, onSubmit, formAction } = useTransitionForm(() => setOpen(false));
+  const trigger = useRef<HTMLButtonElement>(null);
+  // The dialog only opens through React state, so mark the trigger once it
+  // runs: tests wait for this before clicking.
+  useEffect(() => {
+    trigger.current?.setAttribute("data-hydrated", "true");
+  }, []);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant={variant} className="h-10">
+        <Button ref={trigger} variant={variant} className="h-10">
           {label}
         </Button>
       </DialogTrigger>
