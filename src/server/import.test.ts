@@ -27,7 +27,13 @@ import {
   updateMapping,
   updateRow,
 } from "./import";
-import { addTeamAlias, createProductLine, lockTeamNames, removeTeamAlias } from "./admin";
+import {
+  addTeamAlias,
+  createProductLine,
+  createRequestingTeam,
+  lockTeamNames,
+  removeTeamAlias,
+} from "./admin";
 import { createRequirement } from "./requirements";
 
 let w: World;
@@ -331,6 +337,34 @@ describe("import flow", () => {
     const review = await getImportReview(w.admin, id);
     expect(review.job.mapping.values.team?.[raw]).toBeUndefined();
     expect(review.validated[0].values.teamId).toBe(w.pay);
+  });
+
+  test("an unrelated alias change keeps ambiguous manual mappings", async () => {
+    const [cpp] = await createRequestingTeam(w.admin, "C++");
+    await db.insert(mappingTemplate).values({
+      teamId: w.pay,
+      headers: {},
+      values: { team: { "C#": w.fe } },
+      updatedById: w.admin.id,
+    });
+    const alias = await addTeamAlias(w.admin, w.pay, "无关别名");
+    await removeTeamAlias(w.admin, alias.id);
+
+    const { sheet } = await parseWorkbook(
+      await buildHistoryWorkbook([
+        ["", "", "C++", "E2E cpp requirement", "", "", ""],
+        ["", "", "C#", "E2E csharp requirement", "", "", ""],
+      ]),
+    );
+    const id = await createImportJob(w.admin, {
+      teamId: w.pay,
+      fileName: "歧义团队.xlsx",
+      sheet,
+    });
+    const review = await getImportReview(w.admin, id);
+    expect(review.job.mapping.values.team?.["C#"]).toBe(w.fe);
+    expect(review.summary.error).toBe(0);
+    expect(review.validated.map((v) => v.values.teamId)).toEqual([cpp.id, w.fe]);
   });
 
   test("a fuzzy alias takes precedence over a stored template mapping", async () => {

@@ -9,6 +9,7 @@ import {
   valueMappingRows,
   validateRows,
   withoutResolvableTeamMappings,
+  teamValueMatchesAlias,
   type ImportContext,
   type ImportMappingInput,
 } from "./import";
@@ -528,5 +529,15 @@ describe("withoutResolvableTeamMappings", () => {
     ];
     const values = { team: { "C++": "t-a", "C#": "t-b" } };
     expect(withoutResolvableTeamMappings(values, teams, ["C++", "C#"]).team).toEqual(values.team);
+  });
+});
+
+describe("teamValueMatchesAlias", () => {
+  test("matches exact and folded spellings, but never punctuation-only folds", () => {
+    expect(teamValueMatchesAlias("Old Team", "Old-Team")).toBe(true);
+    expect(teamValueMatchesAlias("old team", "OLD-TEAM")).toBe(true);
+    expect(teamValueMatchesAlias("C#", "无关别名")).toBe(false);
+    expect(teamValueMatchesAlias("/", "-")).toBe(false);
+    expect(teamValueMatchesAlias("-", "-")).toBe(true);
   });
 });

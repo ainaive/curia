@@ -385,11 +385,15 @@ export function teamSourceNames(rows: RowInput[], mapping: ImportMappingInput): 
     .filter((name): name is string => Boolean(name));
 }
 
-/** Drop team mappings the current names/aliases resolve; keep manual choices for ambiguous values. */
+/**
+ * Drop team mappings the current names/aliases resolve; keep manual choices
+ * for ambiguous values. `sourceNames` must be the sheet's real team values:
+ * the ambiguity guard (C++ vs C#) only exists with the full source set.
+ */
 export function withoutResolvableTeamMappings(
   values: ImportMappingInput["values"],
   teams: NamedOption[],
-  sourceNames: Iterable<string> = [],
+  sourceNames: Iterable<string>,
 ): ImportMappingInput["values"] {
   if (!values.team) return values;
   const resolve = makeNameResolver(teams, sourceNames);
@@ -397,6 +401,14 @@ export function withoutResolvableTeamMappings(
     Object.entries(values.team).filter(([raw]) => resolve(raw).id === null),
   );
   return { ...values, team };
+}
+
+/** True when a stored team value would be routed by this alias (exact or punctuation-folded). */
+export function teamValueMatchesAlias(raw: string, alias: string): boolean {
+  if (teamExactKey(raw) === teamExactKey(alias)) return true;
+  // Punctuation-only values fold to "" and never match through folding.
+  const folded = key(raw);
+  return folded !== "" && folded === key(alias);
 }
 
 function titleOf(row: RowInput, mapping: ImportMappingInput): string {

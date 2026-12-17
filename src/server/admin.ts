@@ -15,7 +15,7 @@ import {
   teamMember,
   user,
 } from "@/db/schema";
-import { teamExactKey, withoutResolvableTeamMappings, type NamedOption } from "@/domain/import";
+import { teamExactKey, teamValueMatchesAlias } from "@/domain/import";
 import { RELEASE_STATUSES, ROLES, type ReleaseStatus, type Role } from "@/domain/model";
 import { ServiceError, userIsAdmin, userIsRat, type ServiceUser } from "./actor";
 import { enqueueJob } from "./jobs";
@@ -132,31 +132,25 @@ export async function renameRequestingTeam(u: ServiceUser, id: string, teamName:
   });
 }
 
-async function listTeamOptions(tx: Executor): Promise<NamedOption[]> {
-  const teams = await tx
-    .select({ id: requestingTeam.id, name: requestingTeam.name })
-    .from(requestingTeam);
-  const aliases = await tx
-    .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
-    .from(requestingTeamAlias);
-  return teams.map((team) => ({
-    ...team,
-    aliases: aliases.filter((alias) => alias.teamId === team.id).map((alias) => alias.alias),
-  }));
-}
-
-/** Drop template mappings the current names/aliases resolve; keep genuinely ambiguous manual choices. */
-async function removeResolvableTeamMappingsFromTemplates(tx: Executor, teams: NamedOption[]) {
+/**
+ * Drop stored team mappings the changed aliases route. Only values the alias
+ * itself matches are removed: re-resolving every mapping without the sheet's
+ * real source names would also erase manual choices that were saved precisely
+ * because several spellings folded together (C++ vs C#).
+ */
+async function removeAliasAffectedTeamMappings(tx: Executor, aliases: string[]) {
+  if (aliases.length === 0) return;
   const templates = await tx
     .select({ teamId: mappingTemplate.teamId, values: mappingTemplate.values })
     .from(mappingTemplate);
   for (const template of templates) {
     const team = template.values.team;
     if (!team) continue;
-    const values = withoutResolvableTeamMappings(template.values, teams, Object.keys(team));
-    const kept = values.team ?? {};
+    const kept = Object.fromEntries(
+      Object.entries(team).filter(([raw]) => !aliases.some((a) => teamValueMatchesAlias(raw, a))),
+    );
     if (Object.keys(kept).length === Object.keys(team).length) continue;
-    const next = { ...values };
+    const next = { ...template.values };
     if (Object.keys(kept).length === 0) delete next.team;
     await tx
       .update(mappingTemplate)
@@ -181,9 +175,11 @@ export async function addTeamAliasesInTransaction(
     .from(requestingTeamAlias);
   const owners = new Map(aliases.map((a) => [teamExactKey(a.alias), a.teamId]));
   const toCreate: { teamId: string; alias: string; aliasKey: string }[] = [];
+  const affected: string[] = [];
   for (const entry of entries) {
     if (!teamIds.has(entry.teamId)) throw new ServiceError("团队不存在");
     const a = name(entry.alias, "团队别名", 80);
+    affected.push(a);
     const key = teamExactKey(a);
     if (teamKeys.has(key)) throw new ServiceError(`团队「${a}」已存在`);
     const owner = owners.get(key);
@@ -199,7 +195,7 @@ export async function addTeamAliasesInTransaction(
           () => tx.insert(requestingTeamAlias).values(toCreate).returning(),
           "团队别名已存在",
         );
-  await removeResolvableTeamMappingsFromTemplates(tx, await listTeamOptions(tx));
+  await removeAliasAffectedTeamMappings(tx, affected);
   return { created: inserted };
 }
 
@@ -218,11 +214,14 @@ export async function removeTeamAlias(u: ServiceUser, aliasId: string) {
   assertAdmin(u);
   await db.transaction(async (tx) => {
     await lockTeamNames(tx);
-    // Clean while the alias still exists, so mappings it resolved are removed
-    // rather than silently reappearing when it is deleted.
-    await removeResolvableTeamMappingsFromTemplates(tx, await listTeamOptions(tx));
+    const [alias] = await tx
+      .select({ alias: requestingTeamAlias.alias })
+      .from(requestingTeamAlias)
+      .where(eq(requestingTeamAlias.id, aliasId));
     await tx.delete(requestingTeamAlias).where(eq(requestingTeamAlias.id, aliasId));
-    await removeResolvableTeamMappingsFromTemplates(tx, await listTeamOptions(tx));
+    // The mapping for a value this alias routed is stale once it is deleted;
+    // remove it so the next import asks for a decision again.
+    if (alias) await removeAliasAffectedTeamMappings(tx, [alias.alias]);
   });
 }
 
