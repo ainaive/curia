@@ -27,8 +27,9 @@ import {
 import {
   autoMapColumns,
   orphanedMerges,
-  teamExactKey,
+  teamSourceNames,
   validateRows,
+  withoutResolvableTeamMappings,
   type ImportContext,
   type ImportField,
   type ImportMappingInput,
@@ -37,7 +38,8 @@ import {
 } from "@/domain/import";
 import { requirementCode, type ExternalRef } from "@/domain/model";
 import { suggestPriority } from "@/domain/priority";
-import { addTeamAliasesInTransaction } from "./admin";
+import { addTeamAliasesInTransaction, lockTeamNames } from "./admin";
+import { TEMPLATE_HELP_SHEET, TEMPLATE_OPTIONS_SHEET } from "./excel";
 import { ServiceError, userIsAdmin, type ServiceUser } from "./actor";
 import { liaisonIds, notify } from "./notify";
 
@@ -118,6 +120,13 @@ export async function parseWorkbook(
   }
   const sheetNames = wb.worksheets.map((ws) => ws.name);
   for (const ws of wb.worksheets) {
+    if (
+      ws.state !== "visible" ||
+      ws.name === TEMPLATE_HELP_SHEET ||
+      ws.name === TEMPLATE_OPTIONS_SHEET
+    ) {
+      continue;
+    }
     const lines: RowInput[] = [];
     ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
       const cells: string[] = [];
@@ -169,20 +178,6 @@ function withoutStatus(mapping: ImportMappingInput): ImportMappingInput {
   return { columns, values };
 }
 
-/** A team value that a current team name or alias resolves must not be stored in a reusable template. */
-function withoutResolvableTeamMappings(
-  values: ImportMappingInput["values"],
-  teamNames: string[],
-  aliasNames: string[],
-): ImportMappingInput["values"] {
-  if (!values.team) return values;
-  const keys = new Set([...teamNames, ...aliasNames].map(teamExactKey));
-  const team = Object.fromEntries(
-    Object.entries(values.team).filter(([raw]) => !keys.has(teamExactKey(raw))),
-  );
-  return { ...values, team };
-}
-
 async function loadJob(u: ServiceUser, id: string, tx: Executor = db, lock = false) {
   const query = tx.select().from(importJob).where(eq(importJob.id, id));
   const [job] = await (lock ? query.for("update") : query);
@@ -198,7 +193,9 @@ export async function createImportJob(
 ) {
   const [teams, aliases, [template]] = await Promise.all([
     db.select({ id: requestingTeam.id, name: requestingTeam.name }).from(requestingTeam),
-    db.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias),
+    db
+      .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
+      .from(requestingTeamAlias),
     db.select().from(mappingTemplate).where(eq(mappingTemplate.teamId, teamId)),
   ]);
   if (
@@ -209,12 +206,17 @@ export async function createImportJob(
   ) {
     throw new ServiceError("只有该团队的接口人或管理员可以导入");
   }
+  const teamOptions = teams.map((t) => ({
+    ...t,
+    aliases: aliases.filter((a) => a.teamId === t.id).map((a) => a.alias),
+  }));
+  const columns = autoMapColumns(sheet.header, template?.headers);
   const initial: ImportMappingInput = {
-    columns: autoMapColumns(sheet.header, template?.headers),
+    columns,
     values: withoutResolvableTeamMappings(
       template?.values ?? {},
-      teams.map((t) => t.name),
-      aliases.map((a) => a.alias),
+      teamOptions,
+      teamSourceNames(sheet.rows, { columns, values: {} }),
     ),
   };
   const mapping = userIsAdmin(u) ? initial : withoutStatus(initial);
@@ -303,6 +305,7 @@ export async function updateMapping(
   return db.transaction(async (tx) => {
     const job = await loadJob(u, id, tx, true);
     if (job.status === "done") throw new ServiceError("该导入已完成");
+    if (saveTemplate) await lockTeamNames(tx);
     // A different column layout can change which rows are duplicates of
     // which, so a saved merge or +1 could silently apply to another row or
     // requirement. Those rows go back to needing a decision.
@@ -320,14 +323,20 @@ export async function updateMapping(
       const templateMapping = withoutStatus(mapping);
       // A transaction has one connection: read sequentially rather than
       // racing two queries on the same client.
-      const teamRows = await tx.select({ name: requestingTeam.name }).from(requestingTeam);
+      const teamRows = await tx
+        .select({ id: requestingTeam.id, name: requestingTeam.name })
+        .from(requestingTeam);
       const aliasRows = await tx
-        .select({ alias: requestingTeamAlias.alias })
+        .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
         .from(requestingTeamAlias);
+      const teamOptions = teamRows.map((t) => ({
+        ...t,
+        aliases: aliasRows.filter((a) => a.teamId === t.id).map((a) => a.alias),
+      }));
       const values = withoutResolvableTeamMappings(
         templateMapping.values,
-        teamRows.map((t) => t.name),
-        aliasRows.map((a) => a.alias),
+        teamOptions,
+        teamSourceNames(job.rows, mapping),
       );
       const headers: Record<string, ImportField> = {};
       for (const [i, field] of Object.entries(templateMapping.columns)) {

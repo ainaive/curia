@@ -8,6 +8,7 @@ import {
   unrecognisedValues,
   valueMappingRows,
   validateRows,
+  withoutResolvableTeamMappings,
   type ImportContext,
   type ImportMappingInput,
 } from "./import";
@@ -509,5 +510,23 @@ describe("unrecognisedValues", () => {
       row(3, ["b", "支付中台", "2027-01-01", "4", "多团队", "高", ""]),
     ];
     expect(unrecognisedValues(rows, mapping, ctx)).toEqual({ team: ["支付组"], impact: ["部分"] });
+  });
+});
+
+describe("withoutResolvableTeamMappings", () => {
+  test("drops a mapping the alias table resolves with the import's fuzzy rules", () => {
+    const teams = [{ id: "t-old", name: "Other", aliases: ["Old-Team"] }];
+    expect(
+      withoutResolvableTeamMappings({ team: { "Old Team": "t-stale" } }, teams, ["Old Team"]).team,
+    ).toEqual({});
+  });
+
+  test("keeps manual choices for genuinely ambiguous source names", () => {
+    const teams = [
+      { id: "t-a", name: "Alpha" },
+      { id: "t-b", name: "Beta" },
+    ];
+    const values = { team: { "C++": "t-a", "C#": "t-b" } };
+    expect(withoutResolvableTeamMappings(values, teams, ["C++", "C#"]).team).toEqual(values.team);
   });
 });

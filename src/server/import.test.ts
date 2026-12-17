@@ -17,7 +17,7 @@ import {
   buildSampleWorkbook,
   HISTORY_ROWS,
 } from "../../test/sample-import";
-import { buildErrorReport } from "./excel";
+import { buildErrorReport, TEMPLATE_HELP_SHEET, TEMPLATE_OPTIONS_SHEET } from "./excel";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import {
   createImportJob,
@@ -27,7 +27,7 @@ import {
   updateMapping,
   updateRow,
 } from "./import";
-import { addTeamAlias, createProductLine, removeTeamAlias } from "./admin";
+import { addTeamAlias, createProductLine, lockTeamNames, removeTeamAlias } from "./admin";
 import { createRequirement } from "./requirements";
 
 let w: World;
@@ -331,6 +331,73 @@ describe("import flow", () => {
     const review = await getImportReview(w.admin, id);
     expect(review.job.mapping.values.team?.[raw]).toBeUndefined();
     expect(review.validated[0].values.teamId).toBe(w.pay);
+  });
+
+  test("a fuzzy alias takes precedence over a stored template mapping", async () => {
+    await addTeamAlias(w.admin, w.fe, "Old-Team");
+    await db.insert(mappingTemplate).values({
+      teamId: w.pay,
+      headers: {},
+      values: { team: { "Old Team": w.pay } },
+      updatedById: w.admin.id,
+    });
+    const { sheet } = await parseWorkbook(
+      await buildHistoryWorkbook([["", "", "Old Team", "E2E fuzzy alias template", "", "", ""]]),
+    );
+    const id = await createImportJob(w.admin, {
+      teamId: w.pay,
+      fileName: "模糊别名.xlsx",
+      sheet,
+    });
+    const review = await getImportReview(w.admin, id);
+    expect(review.job.mapping.values.team?.["Old Team"]).toBeUndefined();
+    expect(review.validated[0].values.teamId).toBe(w.fe);
+  });
+
+  test("registering a fuzzy alias clears the template mappings it resolves", async () => {
+    await db.insert(mappingTemplate).values({
+      teamId: w.pay,
+      headers: {},
+      values: { team: { "Old Team": w.pay } },
+      updatedById: w.admin.id,
+    });
+    await addTeamAlias(w.admin, w.fe, "Old-Team");
+    const [template] = await db
+      .select()
+      .from(mappingTemplate)
+      .where(eq(mappingTemplate.teamId, w.pay));
+    expect(template.values.team?.["Old Team"]).toBeUndefined();
+  });
+
+  test("a template save waits for the team-name lock", async () => {
+    const id = await startJob();
+    const { job } = await getImportReview(w.liaison, id);
+    let locked!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const holding = db.transaction(async (tx) => {
+      await lockTeamNames(tx);
+      locked();
+      await held;
+    });
+    await ready;
+    let finished = false;
+    const save = updateMapping(w.liaison, id, job.mapping, true).then(() => {
+      finished = true;
+    });
+    await Bun.sleep(100);
+    try {
+      expect(finished).toBe(false);
+    } finally {
+      release();
+    }
+    await save;
+    await holding;
   });
 
   test("historical import maps source statuses, external refs and hyperlinks", async () => {

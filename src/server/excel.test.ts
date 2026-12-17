@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import ExcelJS from "exceljs";
-import { buildTemplate, TEMPLATE_HEADERS } from "./excel";
+import {
+  buildTemplate,
+  TEMPLATE_HEADERS,
+  TEMPLATE_HELP_SHEET,
+  TEMPLATE_OPTIONS_SHEET,
+} from "./excel";
+import { parseWorkbook } from "./import";
 
 describe("buildTemplate", () => {
   test("includes the product-line column, example and dropdown", async () => {
@@ -31,5 +37,17 @@ describe("buildTemplate options", () => {
     expect(options.getCell("B2").value).toBe(productLine);
     expect(sheet.getRow(2).getCell(3).dataValidation?.formulae?.[0]).toBe("'选项'!$A$2:$A$2");
     expect(sheet.getRow(2).getCell(4).dataValidation?.formulae?.[0]).toBe("'选项'!$B$2:$B$2");
+  });
+});
+
+describe("parseWorkbook", () => {
+  test("ignores the generated template's hidden options and help sheets", async () => {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await buildTemplate(["支付中台"], ["计算产品线"]));
+    workbook.getWorksheet("需求清单")!.spliceRows(2, 1);
+    const buffer = await workbook.xlsx.writeBuffer();
+    await expect(parseWorkbook(buffer as ArrayBuffer)).rejects.toThrow(
+      "没有找到包含表头和数据的工作表",
+    );
   });
 });

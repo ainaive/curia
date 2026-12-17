@@ -11,6 +11,9 @@ import {
 } from "@/domain/model";
 import type { ListRow } from "./queries";
 
+export const TEMPLATE_HELP_SHEET = "说明";
+export const TEMPLATE_OPTIONS_SHEET = "选项";
+
 const HEADER_FILL: ExcelJS.Fill = {
   type: "pattern",
   pattern: "solid",
@@ -64,7 +67,7 @@ export async function buildTemplate(teams: string[], productLines: string[]): Pr
   });
   // Reference cells instead of embedding labels in a formula: names can
   // contain commas or quotes, and the quoted list is also length-limited.
-  const options = wb.addWorksheet("选项");
+  const options = wb.addWorksheet(TEMPLATE_OPTIONS_SHEET);
   options.state = "hidden";
   options.getRow(1).values = ["团队", "产品线"];
   teams.forEach((name, i) => {
@@ -90,7 +93,7 @@ export async function buildTemplate(teams: string[], productLines: string[]): Pr
     ws.getCell(r, 9).dataValidation = list(REQUIREMENT_TYPES.map((t) => REQUIREMENT_TYPE_LABEL[t]));
   }
 
-  const help = wb.addWorksheet("说明");
+  const help = wb.addWorksheet(TEMPLATE_HELP_SHEET);
   help.columns = [{ width: 16 }, { width: 70 }];
   [
     ["字段", "说明"],

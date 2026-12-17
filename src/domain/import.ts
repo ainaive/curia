@@ -379,6 +379,26 @@ function cell(row: RowInput, mapping: ImportMappingInput, field: ImportField): s
   return (row.cells[Number(entry[0])] ?? "").trim();
 }
 
+export function teamSourceNames(rows: RowInput[], mapping: ImportMappingInput): string[] {
+  return rows
+    .map((row) => cell(row, mapping, "team"))
+    .filter((name): name is string => Boolean(name));
+}
+
+/** Drop team mappings the current names/aliases resolve; keep manual choices for ambiguous values. */
+export function withoutResolvableTeamMappings(
+  values: ImportMappingInput["values"],
+  teams: NamedOption[],
+  sourceNames: Iterable<string> = [],
+): ImportMappingInput["values"] {
+  if (!values.team) return values;
+  const resolve = makeNameResolver(teams, sourceNames);
+  const team = Object.fromEntries(
+    Object.entries(values.team).filter(([raw]) => resolve(raw).id === null),
+  );
+  return { ...values, team };
+}
+
 function titleOf(row: RowInput, mapping: ImportMappingInput): string {
   return cell(row, mapping, "title") || cell(row, mapping, "titleFallback") || "";
 }
@@ -404,10 +424,7 @@ export function validateRows(
   ctx: ImportContext,
   headers: string[] = [],
 ): ValidatedRow[] {
-  const sourceTeamNames = rows
-    .map((row) => cell(row, mapping, "team"))
-    .filter((name): name is string => Boolean(name));
-  const resolveTeam = makeNameResolver(ctx.teams, sourceTeamNames);
+  const resolveTeam = makeNameResolver(ctx.teams, teamSourceNames(rows, mapping));
   const sourceProductLineNames = rows
     .map((row) => cell(row, mapping, "productLine"))
     .filter((name): name is string => Boolean(name));

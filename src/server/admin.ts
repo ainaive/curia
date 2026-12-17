@@ -15,7 +15,7 @@ import {
   teamMember,
   user,
 } from "@/db/schema";
-import { teamExactKey } from "@/domain/import";
+import { teamExactKey, withoutResolvableTeamMappings, type NamedOption } from "@/domain/import";
 import { RELEASE_STATUSES, ROLES, type ReleaseStatus, type Role } from "@/domain/model";
 import { ServiceError, userIsAdmin, userIsRat, type ServiceUser } from "./actor";
 import { enqueueJob } from "./jobs";
@@ -46,8 +46,8 @@ async function unique<T>(fn: () => Promise<T>, message: string): Promise<T> {
   }
 }
 
-/** Serializes case-insensitive team-name changes. */
-async function lockTeamNames(tx: Executor) {
+/** Serializes case-insensitive team-name, alias and template changes. */
+export async function lockTeamNames(tx: Executor) {
   await tx.execute(sql`select pg_advisory_xact_lock(4242002)`);
 }
 
@@ -132,26 +132,35 @@ export async function renameRequestingTeam(u: ServiceUser, id: string, teamName:
   });
 }
 
-/** An alias becomes the global way to route that raw value, so drop any team-specific template mapping. */
-async function removeTeamMappingsFromTemplates(tx: Executor, rawValues: string[]) {
-  if (rawValues.length === 0) return;
-  const keys = new Set(rawValues.map(teamExactKey));
+async function listTeamOptions(tx: Executor): Promise<NamedOption[]> {
+  const teams = await tx
+    .select({ id: requestingTeam.id, name: requestingTeam.name })
+    .from(requestingTeam);
+  const aliases = await tx
+    .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
+    .from(requestingTeamAlias);
+  return teams.map((team) => ({
+    ...team,
+    aliases: aliases.filter((alias) => alias.teamId === team.id).map((alias) => alias.alias),
+  }));
+}
+
+/** Drop template mappings the current names/aliases resolve; keep genuinely ambiguous manual choices. */
+async function removeResolvableTeamMappingsFromTemplates(tx: Executor, teams: NamedOption[]) {
   const templates = await tx
     .select({ teamId: mappingTemplate.teamId, values: mappingTemplate.values })
     .from(mappingTemplate);
   for (const template of templates) {
     const team = template.values.team;
     if (!team) continue;
-    const kept = Object.fromEntries(
-      Object.entries(team).filter(([raw]) => !keys.has(teamExactKey(raw))),
-    );
+    const values = withoutResolvableTeamMappings(template.values, teams, Object.keys(team));
+    const kept = values.team ?? {};
     if (Object.keys(kept).length === Object.keys(team).length) continue;
-    const values = { ...template.values };
-    if (Object.keys(kept).length === 0) delete values.team;
-    else values.team = kept;
+    const next = { ...values };
+    if (Object.keys(kept).length === 0) delete next.team;
     await tx
       .update(mappingTemplate)
-      .set({ values })
+      .set({ values: next })
       .where(eq(mappingTemplate.teamId, template.teamId));
   }
 }
@@ -190,10 +199,7 @@ export async function addTeamAliasesInTransaction(
           () => tx.insert(requestingTeamAlias).values(toCreate).returning(),
           "团队别名已存在",
         );
-  await removeTeamMappingsFromTemplates(
-    tx,
-    entries.map((entry) => entry.alias),
-  );
+  await removeResolvableTeamMappingsFromTemplates(tx, await listTeamOptions(tx));
   return { created: inserted };
 }
 
@@ -212,12 +218,11 @@ export async function removeTeamAlias(u: ServiceUser, aliasId: string) {
   assertAdmin(u);
   await db.transaction(async (tx) => {
     await lockTeamNames(tx);
-    const [alias] = await tx
-      .select({ alias: requestingTeamAlias.alias })
-      .from(requestingTeamAlias)
-      .where(eq(requestingTeamAlias.id, aliasId));
+    // Clean while the alias still exists, so mappings it resolved are removed
+    // rather than silently reappearing when it is deleted.
+    await removeResolvableTeamMappingsFromTemplates(tx, await listTeamOptions(tx));
     await tx.delete(requestingTeamAlias).where(eq(requestingTeamAlias.id, aliasId));
-    if (alias) await removeTeamMappingsFromTemplates(tx, [alias.alias]);
+    await removeResolvableTeamMappingsFromTemplates(tx, await listTeamOptions(tx));
   });
 }
 
