@@ -5,8 +5,10 @@
  * within the file. Pure, so the whole wizard's behaviour is unit-testable.
  */
 import {
+  type ExternalRef,
   IMPACTS,
   REQUIREMENT_TYPES,
+  type Status,
   URGENCIES,
   type Impact,
   type RequirementType,
@@ -16,6 +18,7 @@ import { IMPORT_DUPLICATE_THRESHOLD, similarity, type Comparable } from "./simil
 
 export const IMPORT_FIELDS = [
   "title",
+  "titleFallback",
   "description",
   "team",
   "expectedDate",
@@ -24,11 +27,14 @@ export const IMPORT_FIELDS = [
   "urgency",
   "type",
   "submitter",
+  "status",
+  "externalRefs",
 ] as const;
 export type ImportField = (typeof IMPORT_FIELDS)[number];
 
 export const IMPORT_FIELD_LABEL: Record<ImportField, string> = {
   title: "标题",
+  titleFallback: "标题备用列",
   description: "描述",
   team: "团队",
   expectedDate: "期望交付日期",
@@ -37,15 +43,34 @@ export const IMPORT_FIELD_LABEL: Record<ImportField, string> = {
   urgency: "紧急程度",
   type: "需求类型",
   submitter: "提交人",
+  status: "按原状态导入",
+  externalRefs: "外部引用",
 };
 
-export const REQUIRED_FIELDS: readonly ImportField[] = ["title", "expectedDate"];
+/** The target statuses a historical import may set at creation. */
+export const IMPORT_TARGET_STATUSES = [
+  "submitted",
+  "pending_review",
+  "accepted",
+  "scheduled",
+  "delivered",
+  "rejected",
+] as const satisfies readonly Status[];
+export type ImportTargetStatus = (typeof IMPORT_TARGET_STATUSES)[number];
+
+const IMPORT_TARGET_STATUS_SET = new Set<string>(IMPORT_TARGET_STATUSES);
+
+/** One Excel column may feed several of these fields. */
+const MULTI_COLUMN_FIELDS = new Set<ImportField>(["externalRefs"]);
+
+export const REQUIRED_FIELDS: readonly ImportField[] = ["title"];
 
 /** Header aliases, matched after removing spaces/punctuation and lower-casing. */
 const HEADER_SYNONYMS: Record<ImportField, string[]> = {
-  title: ["需求标题", "需求名称", "标题", "名称", "需求", "title", "summary"],
+  title: ["需求标题", "需求名称", "邮件名称", "标题", "名称", "需求", "title", "summary"],
+  titleFallback: ["驺吾需求名称", "备用标题", "标题备用"],
   description: ["需求描述", "详细说明", "描述", "说明", "详情", "背景", "description"],
-  team: ["提出团队", "提出部门", "所属团队", "团队", "部门", "team"],
+  team: ["提出团队", "提出部门", "提出社区", "所属团队", "团队", "部门", "team"],
   expectedDate: [
     "期望交付日期",
     "期望交付",
@@ -61,6 +86,8 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
   urgency: ["紧急程度", "紧急度", "紧急", "优先级", "urgency"],
   type: ["需求类型", "类型", "type"],
   submitter: ["提交人", "负责人", "提出人", "联系人", "submitter"],
+  status: ["AtomGit需求状态", "需求状态", "状态"],
+  externalRefs: ["驺吾编号", "RR单", "用户issue", "外部引用", "外部编号", "关联单号"],
 };
 
 /** Raw cell text → normalised value, for the fields with a fixed vocabulary. */
@@ -102,7 +129,10 @@ function key(s: string): string {
     .replace(/[\s\p{P}\p{S}]/gu, "");
 }
 
-/** Column index → field, best header match first; each field is used once. */
+/**
+ * Column index → field, best header match first. Each field is used once,
+ * except external references, which may collect several columns.
+ */
 export function autoMapColumns(
   headers: string[],
   template?: Record<string, ImportField>,
@@ -112,9 +142,9 @@ export function autoMapColumns(
   const templateByKey = new Map(Object.entries(template ?? {}).map(([h, f]) => [key(h), f]));
   headers.forEach((h, i) => {
     const fromTemplate = templateByKey.get(key(h));
-    if (fromTemplate && !used.has(fromTemplate)) {
+    if (fromTemplate && (MULTI_COLUMN_FIELDS.has(fromTemplate) || !used.has(fromTemplate))) {
       out[i] = fromTemplate;
-      used.add(fromTemplate);
+      if (!MULTI_COLUMN_FIELDS.has(fromTemplate)) used.add(fromTemplate);
     }
   });
   // Exact alias matches first, then "header contains alias".
@@ -124,17 +154,23 @@ export function autoMapColumns(
       const k = key(h);
       if (!k) return;
       for (const field of IMPORT_FIELDS) {
-        if (used.has(field)) continue;
+        if (!MULTI_COLUMN_FIELDS.has(field) && used.has(field)) continue;
         const hit = HEADER_SYNONYMS[field].some((alias) =>
           pass === "exact" ? key(alias) === k : k.includes(key(alias)),
         );
         if (hit) {
           out[i] = field;
-          used.add(field);
+          if (!MULTI_COLUMN_FIELDS.has(field)) used.add(field);
           return;
         }
       }
     });
+  }
+  // A fallback without a primary is just the title column of a file that
+  // uses another naming convention.
+  if (!Object.values(out).includes("title")) {
+    const fallback = Object.entries(out).find(([, field]) => field === "titleFallback");
+    if (fallback) out[Number(fallback[0])] = "title";
   }
   return out;
 }
@@ -216,6 +252,8 @@ export interface ImportMappingInput {
 export interface RowInput {
   rowNumber: number;
   cells: string[];
+  /** Cell index → the hyperlink Excel attached to that cell. */
+  links?: Record<number, string>;
   overrides?: Partial<Record<ImportField, string>>;
   resolution?: "import" | "skip" | "plus_one" | "merge";
   target?: string;
@@ -232,8 +270,11 @@ export interface ValidatedRow {
     impact: Impact;
     urgency: Urgency;
     type: RequirementType;
+    status: Status;
+    sourceStatus: string | null;
     submitterId: string | null;
     submitterText: string | null;
+    externalRefs: ExternalRef[];
   };
   errors: { field: ImportField; message: string }[];
   duplicate: { id: string; code: string; title: string; score: number } | null;
@@ -253,6 +294,20 @@ function cell(row: RowInput, mapping: ImportMappingInput, field: ImportField): s
   return (row.cells[Number(entry[0])] ?? "").trim();
 }
 
+function titleOf(row: RowInput, mapping: ImportMappingInput): string {
+  return cell(row, mapping, "title") || cell(row, mapping, "titleFallback") || "";
+}
+
+function safeExternalUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "http:" || url.protocol === "https:" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Applies a value-mapping choice ("部分" → multi_team) before parsing. */
 function mapped(mapping: ImportMappingInput, field: ImportField, raw: string): string {
   return mapping.values[field]?.[raw] ?? raw;
@@ -262,6 +317,7 @@ export function validateRows(
   rows: RowInput[],
   mapping: ImportMappingInput,
   ctx: ImportContext,
+  headers: string[] = [],
 ): ValidatedRow[] {
   const teamByName = new Map(ctx.teams.map((t) => [key(t.name), t.id]));
   const teamIds = new Set(ctx.teams.map((t) => t.id));
@@ -270,7 +326,7 @@ export function validateRows(
     const errors: ValidatedRow["errors"] = [];
     const err = (field: ImportField, message: string) => errors.push({ field, message });
 
-    const title = cell(row, mapping, "title") ?? "";
+    const title = titleOf(row, mapping);
     if (!title) err("title", "必填字段「标题」为空");
     else if (title.length > 60) err("title", "标题超过 60 字");
 
@@ -284,9 +340,8 @@ export function validateRows(
     if (teamId && !ctx.allowedTeamIds.has(teamId)) err("team", "你无权为该团队导入需求");
 
     const dateRaw = cell(row, mapping, "expectedDate") ?? "";
-    const expectedDate = parseDate(dateRaw);
-    if (!dateRaw) err("expectedDate", "必填字段「期望交付日期」为空");
-    else if (!expectedDate)
+    const expectedDate = dateRaw ? parseDate(dateRaw) : null;
+    if (dateRaw && !expectedDate)
       err("expectedDate", `期望交付日期「${dateRaw}」无法识别，请填写具体日期`);
 
     const valueRaw = cell(row, mapping, "value");
@@ -306,6 +361,31 @@ export function validateRows(
     const impact = vocab("impact");
     const urgency = vocab("urgency");
     const type = vocab("type");
+
+    const rawStatus = cell(row, mapping, "status");
+    let status: Status = "submitted";
+    if (rawStatus) {
+      const picked = mapped(mapping, "status", rawStatus);
+      if (!IMPORT_TARGET_STATUS_SET.has(picked)) {
+        err("status", `状态「${rawStatus}」无法映射`);
+      } else {
+        status = picked as Status;
+      }
+    }
+
+    const externalRefs: ExternalRef[] = [];
+    for (const [index, field] of Object.entries(mapping.columns)) {
+      if (field !== "externalRefs") continue;
+      const column = Number(index);
+      const value = (row.cells[column] ?? "").trim();
+      if (!value) continue;
+      const link = row.links?.[column] ?? null;
+      externalRefs.push({
+        label: headers[column]?.trim() || IMPORT_FIELD_LABEL.externalRefs,
+        value,
+        url: safeExternalUrl(link || (/^https?:\/\//.test(value) ? value : null)),
+      });
+    }
 
     const submitterText = cell(row, mapping, "submitter") || null;
     const submitter = submitterText
@@ -339,8 +419,11 @@ export function validateRows(
         impact,
         urgency,
         type,
+        status,
+        sourceStatus: rawStatus,
         submitterId: submitter?.id ?? null,
         submitterText,
+        externalRefs,
       },
       errors,
       duplicate,
@@ -401,11 +484,11 @@ export function unrecognisedValues(
   rows: RowInput[],
   mapping: ImportMappingInput,
   ctx: Pick<ImportContext, "teams">,
-): Partial<Record<"team" | Vocab | "value", string[]>> {
-  const out: Partial<Record<"team" | Vocab | "value", string[]>> = {};
+): Partial<Record<"team" | "status" | Vocab | "value", string[]>> {
+  const out: Partial<Record<"team" | "status" | Vocab | "value", string[]>> = {};
   const teamNames = new Set(ctx.teams.map((t) => key(t.name)));
   const teamIds = new Set(ctx.teams.map((t) => t.id));
-  const fields = ["team", "impact", "urgency", "type", "value"] as const;
+  const fields = ["team", "impact", "urgency", "type", "value", "status"] as const;
   for (const field of fields) {
     const values = new Set<string>();
     for (const row of rows) {
@@ -417,7 +500,9 @@ export function unrecognisedValues(
           ? teamIds.has(v) || teamNames.has(key(v))
           : field === "value"
             ? parseValue(v) !== null
-            : parseVocab(field, v) !== null;
+            : field === "status"
+              ? IMPORT_TARGET_STATUS_SET.has(v)
+              : parseVocab(field, v) !== null;
       if (!ok) values.add(raw);
     }
     if (values.size) out[field] = [...values];

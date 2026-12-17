@@ -47,3 +47,44 @@ export async function buildSampleWorkbook(): Promise<ArrayBuffer> {
   wb.addWorksheet("说明").addRow(["本表由支付中台汇总"]);
   return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }
+
+/** A small sheet in the shape of the AtomGit/CodeArts tracker. */
+export const HISTORY_HEADERS = [
+  "驺吾编号",
+  "驺吾需求名称",
+  "提出社区",
+  "邮件名称",
+  "AtomGit需求状态",
+  "RR单",
+  "用户issue",
+];
+
+export const HISTORY_ROWS: string[][] = [
+  [
+    "G-1",
+    "内部：汇总需求",
+    "支付中台",
+    "交易流水导出支持 CSV 分片",
+    "已完成",
+    "RR-1",
+    "https://gitcode.example/issues/1",
+  ],
+  ["", "", "支付中台", "支付回调签名校验工具", "", "", ""],
+  ["", "驺吾标题备用", "支付中台", "", "已完成", "", ""],
+];
+
+export async function buildHistoryWorkbook(rows = HISTORY_ROWS): Promise<ArrayBuffer> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("需求表");
+  ws.addRow(HISTORY_HEADERS);
+  rows.forEach((row, index) => {
+    ws.addRow(row);
+    if (row[5]) {
+      ws.getCell(index + 2, 6).value = {
+        text: { richText: [{ text: row[5] }] },
+        hyperlink: `https://example.com/rr/${index + 1}`,
+      } as unknown as ExcelJS.CellValue;
+    }
+  });
+  return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+}

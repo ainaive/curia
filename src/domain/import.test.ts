@@ -42,6 +42,45 @@ describe("autoMapColumns", () => {
       1: "title",
     });
   });
+
+  test("recognises the history tracker headers", () => {
+    const headers = [
+      "驺吾编号",
+      "驺吾需求名称",
+      "需求来源",
+      "管道优先级",
+      "邮件名称",
+      "RR单",
+      "发布计划",
+      "AtomGit创建时间",
+      "用户issue",
+      "提出社区",
+      "AtomGit需求状态",
+      "codearts归属",
+      "codearts需求状态",
+      "社区优先级",
+      "社区优先级排序",
+      "社区期望上线时间",
+      "期望版本",
+      "预排期",
+      "备注",
+      "客户沟通结论",
+      "负责人",
+    ];
+    expect(autoMapColumns(headers)).toMatchObject({
+      0: "externalRefs",
+      1: "titleFallback",
+      3: "urgency",
+      4: "title",
+      5: "externalRefs",
+      8: "externalRefs",
+      9: "team",
+      10: "status",
+      15: "expectedDate",
+      20: "submitter",
+    });
+    expect(autoMapColumns(["驺吾需求名称"])).toEqual({ 0: "title" });
+  });
 });
 
 describe("parseDate", () => {
@@ -198,6 +237,90 @@ describe("validateRows", () => {
       ctx,
     );
     expect(v[0].errors.map((e) => e.message)).toContain("你无权为该团队导入需求");
+  });
+
+  test("title fallback, optional date, source status and external refs", () => {
+    const history: ImportMappingInput = {
+      columns: {
+        0: "title",
+        1: "titleFallback",
+        2: "team",
+        3: "expectedDate",
+        4: "status",
+        5: "externalRefs",
+        6: "externalRefs",
+      },
+      values: { status: { 已完成: "delivered" } },
+    };
+    const headers = ["标题", "备用标题", "团队", "期望交付", "状态", "RR单", "用户issue"];
+    const v = validateRows(
+      [
+        {
+          rowNumber: 2,
+          cells: ["", "备用标题", "支付中台", "", "已完成", "RR-1", "https://example.com/1"],
+          links: { 5: "https://example.com/rr/1" },
+        },
+      ],
+      history,
+      ctx,
+      headers,
+    )[0];
+    expect(v.errors).toEqual([]);
+    expect(v.values).toMatchObject({
+      title: "备用标题",
+      expectedDate: null,
+      status: "delivered",
+      sourceStatus: "已完成",
+    });
+    expect(v.values.externalRefs).toEqual([
+      { label: "RR单", value: "RR-1", url: "https://example.com/rr/1" },
+      {
+        label: "用户issue",
+        value: "https://example.com/1",
+        url: "https://example.com/1",
+      },
+    ]);
+  });
+
+  test("an unmapped source status blocks the row", () => {
+    const history: ImportMappingInput = {
+      columns: { 0: "title", 1: "team", 2: "status" },
+      values: {},
+    };
+    const v = validateRows(
+      [{ rowNumber: 2, cells: ["一个新需求", "支付中台", "已完成"] }],
+      history,
+      ctx,
+      ["标题", "团队", "状态"],
+    )[0];
+    expect(v.errors.map((e) => e.field)).toContain("status");
+    expect(
+      unrecognisedValues(
+        [{ rowNumber: 2, cells: ["一个新需求", "支付中台", "已完成"] }],
+        history,
+        ctx,
+      ),
+    ).toEqual({
+      status: ["已完成"],
+    });
+  });
+
+  test("external reference links keep only http(s) urls", () => {
+    const v = validateRows(
+      [
+        {
+          rowNumber: 2,
+          cells: ["一个新需求", "支付中台", "javascript:alert(1)"],
+          links: { 2: "javascript:alert(1)" },
+        },
+      ],
+      { columns: { 0: "title", 1: "team", 2: "externalRefs" }, values: {} },
+      ctx,
+      ["标题", "团队", "用户issue"],
+    )[0];
+    expect(v.values.externalRefs).toEqual([
+      { label: "用户issue", value: "javascript:alert(1)", url: null },
+    ]);
   });
 });
 

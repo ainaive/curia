@@ -6,6 +6,12 @@ const isoDate = z
   .regex(/^\d{4}-\d{2}-\d{2}$/, "请填写有效日期")
   .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)), "请填写有效日期");
 
+/** An optional date: an empty form field means "not set", not "invalid". */
+const optionalIsoDate = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  isoDate.optional(),
+);
+
 const URGENT: readonly Urgency[] = ["high", "critical"];
 
 export const requirementInputSchema = z
@@ -14,7 +20,7 @@ export const requirementInputSchema = z
     teamId: z.string().min(1, "请选择所属团队"),
     type: z.enum(REQUIREMENT_TYPES, { error: "请选择需求类型" }),
     modules: z.array(z.enum(MODULES)).default([]),
-    expectedDate: isoDate,
+    expectedDate: optionalIsoDate,
     descriptionMd: z.string().trim().max(20_000, "描述过长").default(""),
     value: z.coerce.number().int().min(1, "请选择业务价值").max(5),
     impact: z.enum(IMPACTS, { error: "请选择影响范围" }),

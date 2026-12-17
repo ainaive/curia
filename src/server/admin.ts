@@ -47,6 +47,29 @@ export async function createRequestingTeam(u: ServiceUser, teamName: string) {
   );
 }
 
+/** Creates teams for several exact names, ignoring case-insensitive duplicates. */
+export async function createRequestingTeams(u: ServiceUser, teamNames: string[]) {
+  assertAdmin(u);
+  const unique = new Map<string, string>();
+  for (const raw of teamNames) {
+    const n = name(raw, "团队名称");
+    unique.set(n.toLowerCase(), unique.get(n.toLowerCase()) ?? n);
+  }
+  if (unique.size === 0) throw new ServiceError("请选择要创建的团队");
+  const existing = await db.select({ name: requestingTeam.name }).from(requestingTeam);
+  const existingKeys = new Set(existing.map((t) => t.name.trim().toLowerCase()));
+  const toCreate = [...unique.entries()]
+    .filter(([key]) => !existingKeys.has(key))
+    .map(([, teamName]) => teamName);
+  if (toCreate.length === 0) return { created: [] as string[] };
+  const inserted = await db
+    .insert(requestingTeam)
+    .values(toCreate.map((teamName) => ({ name: teamName })))
+    .onConflictDoNothing()
+    .returning({ name: requestingTeam.name });
+  return { created: inserted.map((t) => t.name) };
+}
+
 export async function renameRequestingTeam(u: ServiceUser, id: string, teamName: string) {
   assertAdmin(u);
   const n = name(teamName, "团队名称");

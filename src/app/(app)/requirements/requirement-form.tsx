@@ -274,7 +274,12 @@ export function RequirementForm({
                 ))}
               </select>
             </Field>
-            <Field label="期望交付日期" required htmlFor="expectedDate" error={errors.expectedDate}>
+            <Field
+              label="期望交付日期"
+              hint="可选；没有明确日期可以留空"
+              htmlFor="expectedDate"
+              error={errors.expectedDate}
+            >
               <input
                 id="expectedDate"
                 type="date"

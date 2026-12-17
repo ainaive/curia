@@ -74,6 +74,15 @@ describe("createRequirement", () => {
     expect(r.status).toBe("draft");
   });
 
+  test("expected date may be omitted", async () => {
+    const r = await createRequirement(
+      w.submitter,
+      requirementInput(w.pay, { expectedDate: undefined }),
+      { submit: true },
+    );
+    expect((await load(r.id)).expectedDate).toBeNull();
+  });
+
   test("users can only file for their own teams", async () => {
     await expect(
       createRequirement(w.outsider, requirementInput(w.pay), { submit: true }),

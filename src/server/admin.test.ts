@@ -7,6 +7,7 @@ import {
   addTeamMember,
   createRelease,
   createRequestingTeam,
+  createRequestingTeams,
   saveDevTeam,
   setUserRoles,
   updateRelease,
@@ -33,6 +34,17 @@ describe("teams", () => {
       .where(and(eq(teamMember.teamId, w.fe), eq(teamMember.userId, "rat")));
     expect(m.isLiaison).toBe(true);
     await expect(addTeamMember(w.admin, w.fe, "nobody", false)).rejects.toThrow("先登录一次");
+  });
+
+  test("batch creation skips case-insensitive duplicates", async () => {
+    await expect(createRequestingTeams(w.submitter, ["CANN"])).rejects.toThrow("仅管理员");
+    const result = await createRequestingTeams(w.admin, [
+      "CANN",
+      "cann",
+      "OpenHarmony",
+      "openharmony",
+    ]);
+    expect(result.created).toEqual(["CANN", "OpenHarmony"]);
   });
 });
 
