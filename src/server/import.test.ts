@@ -339,6 +339,37 @@ describe("import flow", () => {
     expect(review.validated[0].values.teamId).toBe(w.pay);
   });
 
+  test("alias cleanup removes only the mappings the alias matches", async () => {
+    await db.insert(mappingTemplate).values({
+      teamId: w.pay,
+      headers: {},
+      values: { team: { Classic: w.pay, Extra: w.fe } },
+      updatedById: w.admin.id,
+    });
+    await addTeamAlias(w.admin, w.fe, "Classic");
+    const [template] = await db
+      .select()
+      .from(mappingTemplate)
+      .where(eq(mappingTemplate.teamId, w.pay));
+    expect(template.values.team).toEqual({ Extra: w.fe });
+  });
+
+  test("a rejected duplicate alias leaves stored mappings untouched", async () => {
+    await addTeamAlias(w.admin, w.fe, "Classic");
+    await db.insert(mappingTemplate).values({
+      teamId: w.pay,
+      headers: {},
+      values: { team: { Classic: w.pay } },
+      updatedById: w.admin.id,
+    });
+    await expect(addTeamAlias(w.admin, w.fe, "Classic")).rejects.toThrow("别名");
+    const [template] = await db
+      .select()
+      .from(mappingTemplate)
+      .where(eq(mappingTemplate.teamId, w.pay));
+    expect(template.values.team).toEqual({ Classic: w.pay });
+  });
+
   test("an unrelated alias change keeps ambiguous manual mappings", async () => {
     const [cpp] = await createRequestingTeam(w.admin, "C++");
     await db.insert(mappingTemplate).values({

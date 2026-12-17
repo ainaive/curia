@@ -152,6 +152,7 @@ async function removeAliasAffectedTeamMappings(tx: Executor, aliases: string[]) 
     if (Object.keys(kept).length === Object.keys(team).length) continue;
     const next = { ...template.values };
     if (Object.keys(kept).length === 0) delete next.team;
+    else next.team = kept;
     await tx
       .update(mappingTemplate)
       .set({ values: next })
@@ -175,11 +176,9 @@ export async function addTeamAliasesInTransaction(
     .from(requestingTeamAlias);
   const owners = new Map(aliases.map((a) => [teamExactKey(a.alias), a.teamId]));
   const toCreate: { teamId: string; alias: string; aliasKey: string }[] = [];
-  const affected: string[] = [];
   for (const entry of entries) {
     if (!teamIds.has(entry.teamId)) throw new ServiceError("团队不存在");
     const a = name(entry.alias, "团队别名", 80);
-    affected.push(a);
     const key = teamExactKey(a);
     if (teamKeys.has(key)) throw new ServiceError(`团队「${a}」已存在`);
     const owner = owners.get(key);
@@ -188,14 +187,19 @@ export async function addTeamAliasesInTransaction(
     owners.set(key, entry.teamId);
     toCreate.push({ teamId: entry.teamId, alias: a, aliasKey: key });
   }
-  const inserted =
+  const inserted: (typeof requestingTeamAlias.$inferSelect)[] =
     toCreate.length === 0
       ? []
       : await unique(
           () => tx.insert(requestingTeamAlias).values(toCreate).returning(),
           "团队别名已存在",
         );
-  await removeAliasAffectedTeamMappings(tx, affected);
+  // Cleanup follows the rows actually created: a rejected duplicate adds
+  // nothing, so its error must leave the stored mappings untouched.
+  await removeAliasAffectedTeamMappings(
+    tx,
+    inserted.map((row) => row.alias),
+  );
   return { created: inserted };
 }
 
