@@ -2,7 +2,12 @@ import type { Metadata } from "next";
 import { PageBody, PageHeader, PageTitle } from "@/components/curia/page-header";
 import { requireUser } from "@/lib/auth/session";
 import { userCanFileForAnyTeam } from "@/server/actor";
-import { liaisonNamesByTeam, listRequestingTeams, listUsersBrief } from "@/server/queries";
+import {
+  liaisonNamesByTeam,
+  listProductLines,
+  listRequestingTeams,
+  listUsersBrief,
+} from "@/server/queries";
 import { RequirementForm } from "../requirement-form";
 
 // Per-user and session-dependent: see the note in (app)/layout.tsx.
@@ -13,7 +18,11 @@ export const metadata: Metadata = { title: "提交需求" };
 export default async function NewRequirementPage() {
   const user = await requireUser();
   const privileged = userCanFileForAnyTeam(user);
-  const [allTeams, users] = await Promise.all([listRequestingTeams(), listUsersBrief()]);
+  const [allTeams, productLines, users] = await Promise.all([
+    listRequestingTeams(),
+    listProductLines(),
+    listUsersBrief(),
+  ]);
   const teams = privileged ? allTeams : user.teams.map((t) => ({ id: t.id, name: t.name }));
   const liaisonNames = await liaisonNamesByTeam(teams.map((t) => t.id));
   // Preselect the user's own team when there's exactly one to choose from.
@@ -46,6 +55,7 @@ export default async function NewRequirementPage() {
         ) : (
           <RequirementForm
             teams={teams}
+            productLines={productLines}
             users={users.filter((u) => u.id !== user.id)}
             liaisonNames={liaisonNames}
             privileged={privileged}
@@ -53,6 +63,7 @@ export default async function NewRequirementPage() {
             initial={{
               title: "",
               teamId: defaultTeamId,
+              productLineId: "",
               type: "",
               modules: [],
               expectedDate: "",

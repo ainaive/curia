@@ -7,9 +7,13 @@ import { registerWebhooks } from "@/integrations/atomgit/sync";
 import { requireAdmin } from "@/lib/auth/session";
 import { ServiceError } from "@/server/actor";
 import {
+  addTeamAlias,
   addTeamMember,
+  createProductLine,
   createRequestingTeam,
+  removeTeamAlias,
   removeTeamMember,
+  renameProductLine,
   renameRequestingTeam,
   saveDevTeam,
   setDevTeamArchived,
@@ -48,6 +52,26 @@ export async function createTeamAction(_: ActionResult, form: FormData) {
 export async function renameTeamAction(_: ActionResult, form: FormData) {
   const user = await requireAdmin();
   return run(() => renameRequestingTeam(user, str(form, "id"), str(form, "name")), "已重命名");
+}
+
+export async function addTeamAliasAction(_: ActionResult, form: FormData) {
+  const user = await requireAdmin();
+  return run(() => addTeamAlias(user, str(form, "teamId"), str(form, "alias")), "已添加团队别名");
+}
+
+export async function removeTeamAliasAction(_: ActionResult, form: FormData) {
+  const user = await requireAdmin();
+  return run(() => removeTeamAlias(user, str(form, "id")), "已删除团队别名");
+}
+
+export async function createProductLineAction(_: ActionResult, form: FormData) {
+  const user = await requireAdmin();
+  return run(() => createProductLine(user, str(form, "name")), "已创建产品线");
+}
+
+export async function renameProductLineAction(_: ActionResult, form: FormData) {
+  const user = await requireAdmin();
+  return run(() => renameProductLine(user, str(form, "id"), str(form, "name")), "已重命名");
 }
 
 export async function addMemberAction(_: ActionResult, form: FormData) {

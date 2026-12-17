@@ -55,6 +55,29 @@ export const requestingTeam = pgTable("requesting_team", {
   createdAt: createdAt(),
 });
 
+/** An admin-maintained product line a requirement can belong to. */
+export const productLine = pgTable("product_line", {
+  id: id(),
+  name: text("name").notNull().unique(),
+  createdAt: createdAt(),
+});
+
+/** Alternative spellings of a requesting team, used to match imported rows. */
+export const requestingTeamAlias = pgTable(
+  "requesting_team_alias",
+  {
+    id: id(),
+    teamId: text("team_id")
+      .notNull()
+      .references(() => requestingTeam.id, { onDelete: "cascade" }),
+    alias: text("alias").notNull(),
+    /** Case/width-normalised alias; unique so two spellings cannot target different teams. */
+    aliasKey: text("alias_key").notNull().unique(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("requesting_team_alias_team_idx").on(t.teamId)],
+);
+
 export const teamMember = pgTable(
   "team_member",
   {
@@ -142,6 +165,9 @@ export const requirement = pgTable(
     teamId: text("team_id")
       .notNull()
       .references(() => requestingTeam.id),
+    productLineId: text("product_line_id").references(() => productLine.id, {
+      onDelete: "set null",
+    }),
     expectedDate: date("expected_date", { mode: "string" }),
     releaseId: text("release_id").references(() => release.id, { onDelete: "set null" }),
     /** References from the source system, kept for imported requirements. */
@@ -160,6 +186,7 @@ export const requirement = pgTable(
   (t) => [
     index("requirement_status_idx").on(t.status),
     index("requirement_team_idx").on(t.teamId),
+    index("requirement_product_line_idx").on(t.productLineId),
     index("requirement_submitter_idx").on(t.submitterId),
     index("requirement_release_idx").on(t.releaseId),
   ],

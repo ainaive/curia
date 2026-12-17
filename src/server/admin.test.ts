@@ -4,10 +4,15 @@ import { db } from "@/db";
 import { devTeam, job, teamMember, user } from "@/db/schema";
 import { resetData, seedWorld, type World } from "../../test/fixtures";
 import {
+  addTeamAlias,
   addTeamMember,
+  createProductLine,
   createRelease,
   createRequestingTeam,
   createRequestingTeams,
+  removeTeamAlias,
+  renameProductLine,
+  renameRequestingTeam,
   saveDevTeam,
   setUserRoles,
   updateRelease,
@@ -47,6 +52,34 @@ describe("teams", () => {
     ]);
     expect(result.created).toEqual(["CANN", "OpenHarmony"]);
     expect(await createRequestingTeams(w.admin, ["cann", "openharmony"])).toEqual({ created: [] });
+  });
+});
+
+describe("team aliases", () => {
+  test("aliases are unique against team names and other aliases", async () => {
+    await expect(addTeamAlias(w.submitter, w.pay, "支付组")).rejects.toThrow("仅管理员");
+    await addTeamAlias(w.admin, w.pay, "支付组");
+    await expect(addTeamAlias(w.admin, w.fe, "支付组")).rejects.toThrow("别名");
+    await expect(addTeamAlias(w.admin, w.pay, "支付组")).rejects.toThrow("别名");
+    await expect(addTeamAlias(w.admin, w.pay, "前端研发部")).rejects.toThrow("团队");
+    await expect(createRequestingTeam(w.admin, "支付组")).rejects.toThrow("团队别名");
+    await expect(renameRequestingTeam(w.admin, w.fe, "支付组")).rejects.toThrow("团队别名");
+  });
+
+  test("an alias can be removed", async () => {
+    const alias = await addTeamAlias(w.admin, w.pay, "支付组");
+    await removeTeamAlias(w.admin, alias.id);
+    await addTeamAlias(w.admin, w.fe, "支付组");
+  });
+});
+
+describe("product lines", () => {
+  test("admins create and rename case-insensitively unique product lines", async () => {
+    await expect(createProductLine(w.submitter, "Compute")).rejects.toThrow("仅管理员");
+    const [line] = await createProductLine(w.admin, "Compute");
+    await expect(createProductLine(w.admin, "compute")).rejects.toThrow("已存在");
+    await renameProductLine(w.admin, line.id, "平台产品线");
+    await expect(renameProductLine(w.admin, "missing", "缺少的产品线")).rejects.toThrow("不存在");
   });
 });
 

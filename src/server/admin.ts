@@ -4,7 +4,16 @@
  */
 import { and, eq, ne, sql } from "drizzle-orm";
 import { db, type Executor } from "@/db";
-import { devTeam, release, requestingTeam, requirement, teamMember, user } from "@/db/schema";
+import {
+  devTeam,
+  productLine,
+  release,
+  requestingTeam,
+  requestingTeamAlias,
+  requirement,
+  teamMember,
+  user,
+} from "@/db/schema";
 import { teamExactKey } from "@/domain/import";
 import { RELEASE_STATUSES, ROLES, type ReleaseStatus, type Role } from "@/domain/model";
 import { ServiceError, userIsAdmin, userIsRat, type ServiceUser } from "./actor";
@@ -41,6 +50,10 @@ async function lockTeamNames(tx: Executor) {
   await tx.execute(sql`select pg_advisory_xact_lock(4242002)`);
 }
 
+async function lockProductLineNames(tx: Executor) {
+  await tx.execute(sql`select pg_advisory_xact_lock(4242003)`);
+}
+
 // ---------------------------------------------------------------------------
 // Requesting teams and membership
 
@@ -52,6 +65,10 @@ export async function createRequestingTeam(u: ServiceUser, teamName: string) {
     const existing = await tx.select({ name: requestingTeam.name }).from(requestingTeam);
     if (existing.some((t) => teamExactKey(t.name) === teamExactKey(n))) {
       throw new ServiceError(`团队「${n}」已存在`);
+    }
+    const aliases = await tx.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias);
+    if (aliases.some((a) => teamExactKey(a.alias) === teamExactKey(n))) {
+      throw new ServiceError(`名称「${n}」已是团队别名`);
     }
     return unique(
       () => tx.insert(requestingTeam).values({ name: n }).returning(),
@@ -74,6 +91,11 @@ export async function createRequestingTeams(u: ServiceUser, teamNames: string[])
     await lockTeamNames(tx);
     const existing = await tx.select({ name: requestingTeam.name }).from(requestingTeam);
     const existingKeys = new Set(existing.map((t) => teamExactKey(t.name)));
+    const aliases = await tx.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias);
+    const aliasKeys = new Set(aliases.map((a) => teamExactKey(a.alias)));
+    for (const [key, teamName] of unique) {
+      if (aliasKeys.has(key)) throw new ServiceError(`名称「${teamName}」已是团队别名`);
+    }
     const toCreate = [...unique.entries()]
       .filter(([key]) => !existingKeys.has(key))
       .map(([, teamName]) => teamName);
@@ -98,9 +120,99 @@ export async function renameRequestingTeam(u: ServiceUser, id: string, teamName:
     if (existing.some((t) => t.id !== id && teamExactKey(t.name) === teamExactKey(n))) {
       throw new ServiceError(`团队「${n}」已存在`);
     }
+    const aliases = await tx.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias);
+    if (aliases.some((a) => teamExactKey(a.alias) === teamExactKey(n))) {
+      throw new ServiceError(`名称「${n}」已是团队别名`);
+    }
     await unique(
       () => tx.update(requestingTeam).set({ name: n }).where(eq(requestingTeam.id, id)),
       `团队「${n}」已存在`,
+    );
+  });
+}
+
+export async function addTeamAliases(u: ServiceUser, entries: { teamId: string; alias: string }[]) {
+  assertAdmin(u);
+  if (entries.length === 0) return { created: [] as (typeof requestingTeamAlias.$inferSelect)[] };
+  return db.transaction(async (tx) => {
+    await lockTeamNames(tx);
+    const teams = await tx
+      .select({ id: requestingTeam.id, name: requestingTeam.name })
+      .from(requestingTeam);
+    const teamIds = new Set(teams.map((t) => t.id));
+    const teamKeys = new Set(teams.map((t) => teamExactKey(t.name)));
+    const aliases = await tx
+      .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
+      .from(requestingTeamAlias);
+    const owners = new Map(aliases.map((a) => [teamExactKey(a.alias), a.teamId]));
+    const toCreate: { teamId: string; alias: string; aliasKey: string }[] = [];
+    for (const entry of entries) {
+      if (!teamIds.has(entry.teamId)) throw new ServiceError("团队不存在");
+      const a = name(entry.alias, "团队别名", 80);
+      const key = teamExactKey(a);
+      if (teamKeys.has(key)) throw new ServiceError(`团队「${a}」已存在`);
+      const owner = owners.get(key);
+      if (owner && owner !== entry.teamId) throw new ServiceError(`别名「${a}」已存在`);
+      if (owner === entry.teamId) continue;
+      owners.set(key, entry.teamId);
+      toCreate.push({ teamId: entry.teamId, alias: a, aliasKey: key });
+    }
+    if (toCreate.length === 0) {
+      return { created: [] as (typeof requestingTeamAlias.$inferSelect)[] };
+    }
+    const inserted = await unique(
+      () => tx.insert(requestingTeamAlias).values(toCreate).returning(),
+      "团队别名已存在",
+    );
+    return { created: inserted };
+  });
+}
+
+export async function addTeamAlias(u: ServiceUser, teamId: string, alias: string) {
+  const result = await addTeamAliases(u, [{ teamId, alias }]);
+  if (result.created.length === 0) throw new ServiceError(`别名「${alias.trim()}」已存在`);
+  return result.created[0];
+}
+
+export async function removeTeamAlias(u: ServiceUser, aliasId: string) {
+  assertAdmin(u);
+  await db.transaction(async (tx) => {
+    await lockTeamNames(tx);
+    await tx.delete(requestingTeamAlias).where(eq(requestingTeamAlias.id, aliasId));
+  });
+}
+
+export async function createProductLine(u: ServiceUser, productLineName: string) {
+  assertAdmin(u);
+  const n = name(productLineName, "产品线名称");
+  return db.transaction(async (tx) => {
+    await lockProductLineNames(tx);
+    const existing = await tx.select({ name: productLine.name }).from(productLine);
+    if (existing.some((t) => teamExactKey(t.name) === teamExactKey(n))) {
+      throw new ServiceError(`产品线「${n}」已存在`);
+    }
+    return unique(
+      () => tx.insert(productLine).values({ name: n }).returning(),
+      `产品线「${n}」已存在`,
+    );
+  });
+}
+
+export async function renameProductLine(u: ServiceUser, id: string, productLineName: string) {
+  assertAdmin(u);
+  const n = name(productLineName, "产品线名称");
+  await db.transaction(async (tx) => {
+    await lockProductLineNames(tx);
+    const existing = await tx
+      .select({ id: productLine.id, name: productLine.name })
+      .from(productLine);
+    if (!existing.some((t) => t.id === id)) throw new ServiceError("产品线不存在");
+    if (existing.some((t) => t.id !== id && teamExactKey(t.name) === teamExactKey(n))) {
+      throw new ServiceError(`产品线「${n}」已存在`);
+    }
+    await unique(
+      () => tx.update(productLine).set({ name: n }).where(eq(productLine.id, id)),
+      `产品线「${n}」已存在`,
     );
   });
 }

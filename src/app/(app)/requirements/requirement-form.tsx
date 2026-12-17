@@ -31,6 +31,7 @@ export interface RequirementFormValues {
   status?: Status;
   title: string;
   teamId: string;
+  productLineId: string;
   type: RequirementType | "";
   modules: PlatformModule[];
   expectedDate: string;
@@ -60,6 +61,7 @@ function restoreValues(
     ...initial,
     title: values.title,
     teamId: values.teamId,
+    productLineId: values.productLineId,
     type: REQUIREMENT_TYPES.find((t) => t === values.type) ?? "",
     modules: values.modules.filter((m): m is PlatformModule =>
       (MODULES as readonly string[]).includes(m),
@@ -171,6 +173,7 @@ interface Suggestion {
 export function RequirementForm({
   initial,
   teams,
+  productLines,
   users,
   liaisonNames,
   privileged = false,
@@ -178,6 +181,7 @@ export function RequirementForm({
 }: {
   initial: RequirementFormValues;
   teams: { id: string; name: string }[];
+  productLines: { id: string; name: string }[];
   users: { id: string; name: string }[];
   liaisonNames: Record<string, string[]>;
   /** RAT members and admins file for any team and skip liaison confirmation. */
@@ -256,7 +260,7 @@ export function RequirementForm({
               placeholder="例如：MR 支持多人会签审批"
             />
           </Field>
-          <div className="grid gap-5 sm:grid-cols-2">
+          <div className="grid gap-5 sm:grid-cols-3">
             <Field label="所属团队" required htmlFor="teamId" error={errors.teamId}>
               <select
                 id="teamId"
@@ -270,6 +274,23 @@ export function RequirementForm({
                 {teams.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="产品线" hint="可选" htmlFor="productLineId" error={errors.productLineId}>
+              <select
+                id="productLineId"
+                name="productLineId"
+                value={v.productLineId}
+                onChange={(e) => set("productLineId", e.target.value)}
+                aria-invalid={Boolean(errors.productLineId)}
+                className={inputCls}
+              >
+                <option value="">未指定</option>
+                {productLines.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
                   </option>
                 ))}
               </select>

@@ -7,6 +7,7 @@ import {
   job,
   notification,
   plusOne,
+  productLine,
   requirement,
   requirementEvent,
   user,
@@ -81,6 +82,21 @@ describe("createRequirement", () => {
       { submit: true },
     );
     expect((await load(r.id)).expectedDate).toBeNull();
+  });
+
+  test("a product line must exist and is saved with the requirement", async () => {
+    const [line] = await db.insert(productLine).values({ name: "计算产品线" }).returning();
+    const r = await createRequirement(
+      w.submitter,
+      requirementInput(w.pay, { productLineId: line.id }),
+      { submit: true },
+    );
+    expect((await load(r.id)).productLineId).toBe(line.id);
+    await expect(
+      createRequirement(w.submitter, requirementInput(w.pay, { productLineId: "missing" }), {
+        submit: true,
+      }),
+    ).rejects.toThrow("产品线不存在");
   });
 
   test("users can only file for their own teams", async () => {

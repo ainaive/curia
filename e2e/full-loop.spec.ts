@@ -1,7 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { buildHistoryWorkbook, buildSampleWorkbook } from "../test/sample-import";
+import {
+  buildHistoryWorkbook,
+  buildProductLineWorkbook,
+  buildSampleWorkbook,
+} from "../test/sample-import";
 import { closeIssue, fakeState, resetFakeAtomgit, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
@@ -213,4 +217,77 @@ test("an admin imports historical rows and keeps saved status mappings", async (
 
   await expect(page.getByText("已导入 2 条需求")).toBeVisible();
   await expect(page.getByRole("link", { name: "去确认导入的需求" })).toHaveCount(0);
+});
+
+test("an admin creates a product line and reuses a team alias on import", async ({
+  browser,
+}, info) => {
+  const teamName = "openJiuwen";
+  const alias = "openjiuwen社区";
+  const productLine = "计算产品线";
+  const title = "团队别名产品线需求";
+  const file = path.join(info.outputDir, "产品线与团队别名.xlsx");
+  await fs.mkdir(info.outputDir, { recursive: true });
+  await fs.writeFile(
+    file,
+    Buffer.from(await buildProductLineWorkbook({ title, team: alias, productLine })),
+  );
+
+  const page = await signIn(browser, "admin");
+  await page.goto("/admin/teams");
+  await page.locator("#new-team").fill(teamName);
+  await page.getByRole("button", { name: "新建团队" }).click();
+  const teamCard = page
+    .locator("section")
+    .filter({ has: page.locator(`input[name="name"][value="${teamName}"]`) });
+  await expect(teamCard).toBeVisible();
+  await teamCard.locator('input[name="alias"]').fill(alias);
+  await teamCard.getByRole("button", { name: "添加别名" }).click();
+  await expect(teamCard.getByText(alias, { exact: true })).toBeVisible();
+
+  await page.goto("/admin/product-lines");
+  await page.locator("#new-product-line").fill(productLine);
+  await page.getByRole("button", { name: "新建产品线" }).click();
+  await expect(page.locator(`input[name="name"][value="${productLine}"]`)).toBeVisible();
+
+  await page.goto("/import");
+  await page.locator('input[type="file"]').setInputFiles(file);
+  await page.getByRole("button", { name: "上传并识别字段" }).click();
+  await expect(page).toHaveURL(/\/import\/[0-9a-f-]+$/);
+  await page.getByRole("button", { name: "下一步：预览与校验" }).click();
+  await page.getByRole("button", { name: "确认导入 1 条" }).click();
+  await expect(page.getByText("已导入 1 条需求")).toBeVisible();
+
+  await page.goto(`/requirements?q=${encodeURIComponent(title)}`);
+  await page.getByRole("link", { name: title }).click();
+  await expect(page.getByText(teamName).first()).toBeVisible();
+  await expect(page.getByText(productLine).first()).toBeVisible();
+});
+
+test("an admin remembers a mapped team value as an alias", async ({ browser }, info) => {
+  const alias = "支付团队E2E";
+  const title = "E2E alias capture regression";
+  const file = path.join(info.outputDir, "记住团队别名.xlsx");
+  await fs.mkdir(info.outputDir, { recursive: true });
+  await fs.writeFile(
+    file,
+    Buffer.from(await buildHistoryWorkbook([["", "", alias, title, "", "", ""]])),
+  );
+
+  const page = await signIn(browser, "admin");
+  await page.goto("/import");
+  await page.locator('input[type="file"]').setInputFiles(file);
+  await page.getByRole("button", { name: "上传并识别字段" }).click();
+  await expect(page).toHaveURL(/\/import\/[0-9a-f-]+$/);
+  await page.locator('select[name^="val:team:"]').selectOption({ label: "支付中台" });
+  await page.locator('input[name^="alias:"]').check();
+  await page.getByRole("button", { name: "下一步：预览与校验" }).click();
+  await page.getByRole("button", { name: "确认导入 1 条" }).click();
+  await expect(page.getByText("已导入 1 条需求")).toBeVisible();
+
+  await page.goto("/admin/teams");
+  const teamCard = page
+    .locator("section")
+    .filter({ has: page.locator('input[name="name"][value="支付中台"]') });
+  await expect(teamCard.getByText(alias, { exact: true })).toBeVisible();
 });

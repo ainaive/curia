@@ -129,6 +129,7 @@ const ctx: ImportContext = {
     { id: "t-pay", name: "支付中台" },
     { id: "t-fe", name: "前端研发部" },
   ],
+  productLines: [],
   allowedTeamIds: new Set(["t-pay"]),
   users: [{ id: "u-wl", name: "王磊", login: "wanglei" }],
   existing: [{ id: "r-401", code: "CUR-0401", title: "MR 支持多人会签审批", description: "" }],
@@ -400,6 +401,47 @@ describe("validateRows", () => {
       teamCtx,
     );
     expect(mapped[0].values.teamId).toBe("t-space");
+  });
+
+  test("team aliases resolve to the same canonical team", () => {
+    const teamCtx: ImportContext = {
+      ...ctx,
+      teams: [{ id: "t-jiuwen", name: "openJiuwen", aliases: ["openjiuwen社区"] }],
+      allowedTeamIds: new Set(["t-jiuwen"]),
+    };
+    const v = validateRows(
+      [
+        { rowNumber: 2, cells: ["一个团队别名需求", "openjiuwen"] },
+        { rowNumber: 3, cells: ["另一个团队别名需求", "openJiuwen"] },
+        { rowNumber: 4, cells: ["第三个团队别名需求", "openjiuwen社区"] },
+      ],
+      { columns: { 0: "title", 1: "team" }, values: {} },
+      teamCtx,
+    );
+    expect(v.map((row) => row.values.teamId)).toEqual(["t-jiuwen", "t-jiuwen", "t-jiuwen"]);
+  });
+
+  test("product line values map and unknown values need a mapping", () => {
+    const productLineCtx: ImportContext = {
+      ...ctx,
+      productLines: [{ id: "pl-calc", name: "计算产品线" }],
+    };
+    const mapping: ImportMappingInput = {
+      columns: { 0: "title", 1: "team", 2: "productLine" },
+      values: {},
+    };
+    const known = validateRows(
+      [{ rowNumber: 2, cells: ["一个产品线需求", "支付中台", "计算产品线"] }],
+      mapping,
+      productLineCtx,
+    )[0];
+    expect(known.values.productLineId).toBe("pl-calc");
+    const unknownRows = [{ rowNumber: 3, cells: ["另一个产品线需求", "支付中台", "不存在产品线"] }];
+    const unknown = validateRows(unknownRows, mapping, productLineCtx)[0];
+    expect(unknown.errors.map((e) => e.field)).toContain("productLine");
+    expect(unrecognisedValues(unknownRows, mapping, productLineCtx)).toEqual({
+      productLine: ["不存在产品线"],
+    });
   });
 
   test("a collapsed pair stays unresolved when only one of them was created", () => {

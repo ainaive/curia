@@ -9,7 +9,12 @@ import {
   requirement,
   requirementEvent,
 } from "@/db/schema";
-import { buildHistoryWorkbook, buildSampleWorkbook, HISTORY_ROWS } from "../../test/sample-import";
+import {
+  buildHistoryWorkbook,
+  buildProductLineWorkbook,
+  buildSampleWorkbook,
+  HISTORY_ROWS,
+} from "../../test/sample-import";
 import { buildErrorReport } from "./excel";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import {
@@ -20,6 +25,7 @@ import {
   updateMapping,
   updateRow,
 } from "./import";
+import { addTeamAlias, createProductLine } from "./admin";
 import { createRequirement } from "./requirements";
 
 let w: World;
@@ -312,6 +318,45 @@ describe("import flow", () => {
         false,
       ),
     ).rejects.toThrow("只有管理员");
+  });
+
+  test("an imported team alias resolves to its canonical team", async () => {
+    await addTeamAlias(w.admin, w.pay, "支付中台社区");
+    const { sheet } = await parseWorkbook(
+      await buildHistoryWorkbook([["", "", "支付中台社区", "团队别名导入需求", "", "", ""]]),
+    );
+    const id = await createImportJob(w.admin, {
+      teamId: w.fe,
+      fileName: "团队别名.xlsx",
+      sheet,
+    });
+    const review = await getImportReview(w.admin, id);
+    expect(review.summary.error).toBe(0);
+    await commitImport(w.admin, id);
+    const [row] = await db
+      .select()
+      .from(requirement)
+      .where(eq(requirement.title, "团队别名导入需求"));
+    expect(row.teamId).toBe(w.pay);
+  });
+
+  test("product line mapping is written on commit", async () => {
+    const [line] = await createProductLine(w.admin, "计算产品线");
+    const { sheet } = await parseWorkbook(await buildProductLineWorkbook());
+    const id = await createImportJob(w.admin, {
+      teamId: w.pay,
+      fileName: "产品线.xlsx",
+      sheet,
+    });
+    const review = await getImportReview(w.admin, id);
+    expect(review.job.mapping.columns[2]).toBe("productLine");
+    expect(review.summary.error).toBe(0);
+    await commitImport(w.admin, id);
+    const [row] = await db
+      .select()
+      .from(requirement)
+      .where(eq(requirement.title, "产品线导入能力"));
+    expect(row.productLineId).toBe(line.id);
   });
 
   test("plus-one comments keep reference links", async () => {

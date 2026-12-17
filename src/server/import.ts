@@ -16,7 +16,9 @@ import {
   importJob,
   mappingTemplate,
   plusOne,
+  productLine,
   requestingTeam,
+  requestingTeamAlias,
   requirement,
   requirementEvent,
   user,
@@ -213,8 +215,12 @@ export async function createImportJob(
 }
 
 async function context(u: ServiceUser, defaultTeamId: string): Promise<ImportContext> {
-  const [teams, users, existing] = await Promise.all([
+  const [teams, aliases, productLines, users, existing] = await Promise.all([
     db.select({ id: requestingTeam.id, name: requestingTeam.name }).from(requestingTeam),
+    db
+      .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
+      .from(requestingTeamAlias),
+    db.select({ id: productLine.id, name: productLine.name }).from(productLine),
     db.select({ id: user.id, name: user.name, login: user.login }).from(user),
     db
       .select({
@@ -228,7 +234,11 @@ async function context(u: ServiceUser, defaultTeamId: string): Promise<ImportCon
   ]);
   return {
     defaultTeamId,
-    teams,
+    teams: teams.map((t) => ({
+      ...t,
+      aliases: aliases.filter((a) => a.teamId === t.id).map((a) => a.alias),
+    })),
+    productLines,
     allowedTeamIds: allowedTeamIds(
       u,
       teams.map((t) => t.id),
@@ -393,6 +403,7 @@ export async function commitImport(u: ServiceUser, id: string) {
             submitterId,
             onBehalfOf: v.values.submitterId ? null : v.values.submitterText,
             teamId: v.values.teamId!,
+            productLineId: v.values.productLineId,
             expectedDate: v.values.expectedDate,
             externalRefs,
             submittedAt: new Date(),

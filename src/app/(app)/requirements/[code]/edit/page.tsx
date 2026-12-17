@@ -10,6 +10,7 @@ import { userCanFileForAnyTeam } from "@/server/actor";
 import {
   getRequirementByCode,
   liaisonNamesByTeam,
+  listProductLines,
   listRequestingTeams,
   listUsersBrief,
 } from "@/server/queries";
@@ -26,8 +27,9 @@ export default async function EditRequirementPage(props: PageProps<"/requirement
   if (!r || !canEditContent(r, toActor(user))) notFound();
 
   const privileged = userCanFileForAnyTeam(user);
-  const [allTeams, users, watchers] = await Promise.all([
+  const [allTeams, productLines, users, watchers] = await Promise.all([
     listRequestingTeams(),
+    listProductLines(),
     listUsersBrief(),
     db.select({ userId: watcher.userId }).from(watcher).where(eq(watcher.requirementId, r.id)),
   ]);
@@ -50,6 +52,7 @@ export default async function EditRequirementPage(props: PageProps<"/requirement
         <PageTitle title={`编辑 ${r.code}`} />
         <RequirementForm
           teams={teams}
+          productLines={productLines}
           users={users.filter((u) => u.id !== r.submitterId)}
           liaisonNames={await liaisonNamesByTeam(teams.map((t) => t.id))}
           privileged={privileged}
@@ -60,6 +63,7 @@ export default async function EditRequirementPage(props: PageProps<"/requirement
             status: r.status,
             title: r.title,
             teamId: r.teamId,
+            productLineId: r.productLineId ?? "",
             type: r.type,
             modules: r.modules,
             expectedDate: r.expectedDate ?? "",

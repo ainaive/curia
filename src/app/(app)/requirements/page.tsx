@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { isLiaisonUser, isRatUser, requireUser } from "@/lib/auth/session";
 import {
   listDevTeams,
+  listProductLines,
   listRequestingTeams,
   listRequirements,
   parseListFilters,
@@ -21,9 +22,10 @@ export const metadata: Metadata = { title: "需求列表" };
 export default async function RequirementsPage(props: PageProps<"/requirements">) {
   const [user, params] = await Promise.all([requireUser(), props.searchParams]);
   const filters = parseListFilters(params);
-  const [{ rows, total, counts }, teams, devTeams] = await Promise.all([
+  const [{ rows, total, counts }, teams, productLines, devTeams] = await Promise.all([
     listRequirements(user, filters),
     listRequestingTeams(),
+    listProductLines(),
     listDevTeams(),
   ]);
 
@@ -57,7 +59,12 @@ export default async function RequirementsPage(props: PageProps<"/requirements">
           }
         />
         <QuickTabs filters={filters} counts={counts} tabs={tabs} />
-        <FilterBar filters={filters} teams={teams} devTeams={devTeams} />
+        <FilterBar
+          filters={filters}
+          teams={teams}
+          productLines={productLines}
+          devTeams={devTeams}
+        />
         {bulk ? (
           <form action={bulkConfirm} className="flex flex-col gap-3">
             <div className="flex items-center gap-3 rounded-lg bg-[#EEF1FB] px-4 py-2.5 text-sm">

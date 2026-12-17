@@ -28,6 +28,7 @@ export const TEMPLATE_HEADERS = [
   "需求标题",
   "需求描述",
   "提出团队",
+  "产品线",
   "期望交付日期",
   "业务价值",
   "影响范围",
@@ -36,17 +37,18 @@ export const TEMPLATE_HEADERS = [
   "提交人",
 ];
 
-export async function buildTemplate(teams: string[]): Promise<ArrayBuffer> {
+export async function buildTemplate(teams: string[], productLines: string[]): Promise<ArrayBuffer> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("需求清单");
   ws.columns = TEMPLATE_HEADERS.map((h, i) => ({
     header: h,
-    width: [32, 48, 14, 14, 10, 12, 10, 12, 10][i],
+    width: [32, 48, 14, 16, 14, 10, 12, 10, 12, 10][i],
   }));
   ws.addRow([
     "MR 支持多人会签审批",
     "【背景】…\n【期望】…\n【验收标准】…",
     teams[0] ?? "支付中台",
+    productLines[0] ?? "",
     "2027-02-28",
     4,
     "多个团队",
@@ -62,11 +64,14 @@ export async function buildTemplate(teams: string[]): Promise<ArrayBuffer> {
   });
   for (let r = 2; r <= 500; r++) {
     if (teams.length && teams.join(",").length < 250) ws.getCell(r, 3).dataValidation = list(teams);
-    ws.getCell(r, 4).numFmt = "yyyy-mm-dd";
-    ws.getCell(r, 5).dataValidation = list(["1", "2", "3", "4", "5"]);
-    ws.getCell(r, 6).dataValidation = list(IMPACTS.map((i) => IMPACT_LABEL[i]));
-    ws.getCell(r, 7).dataValidation = list(URGENCIES.map((u) => URGENCY_LABEL[u]));
-    ws.getCell(r, 8).dataValidation = list(REQUIREMENT_TYPES.map((t) => REQUIREMENT_TYPE_LABEL[t]));
+    if (productLines.length && productLines.join(",").length < 250) {
+      ws.getCell(r, 4).dataValidation = list(productLines);
+    }
+    ws.getCell(r, 5).numFmt = "yyyy-mm-dd";
+    ws.getCell(r, 6).dataValidation = list(["1", "2", "3", "4", "5"]);
+    ws.getCell(r, 7).dataValidation = list(IMPACTS.map((i) => IMPACT_LABEL[i]));
+    ws.getCell(r, 8).dataValidation = list(URGENCIES.map((u) => URGENCY_LABEL[u]));
+    ws.getCell(r, 9).dataValidation = list(REQUIREMENT_TYPES.map((t) => REQUIREMENT_TYPE_LABEL[t]));
   }
 
   const help = wb.addWorksheet("说明");
@@ -76,6 +81,7 @@ export async function buildTemplate(teams: string[]): Promise<ArrayBuffer> {
     ["需求标题", "必填，一句话说清要解决的问题，60 字以内"],
     ["需求描述", "建议按「背景 / 期望 / 验收标准」填写"],
     ["提出团队", "可留空，留空时使用导入时选择的团队"],
+    ["产品线", "可选；填写「产品线」管理中已有名称"],
     ["期望交付日期", "可选，具体日期，如 2027-02-28；「下季度」之类无法识别"],
     ["业务价值", "1 很低 · 2 较低 · 3 中等 · 4 较高 · 5 关键；留空按 3"],
     ["影响范围", "本团队 / 多个团队 / 全平台；留空按本团队"],
@@ -129,6 +135,7 @@ export async function buildListExport(rows: ListRow[]): Promise<ArrayBuffer> {
     { header: "编号", width: 11 },
     { header: "需求标题", width: 40 },
     { header: "提出团队", width: 14 },
+    { header: "产品线", width: 16 },
     { header: "提交人", width: 10 },
     { header: "状态", width: 12 },
     { header: "优先级", width: 8 },
@@ -142,6 +149,7 @@ export async function buildListExport(rows: ListRow[]): Promise<ArrayBuffer> {
       r.code,
       r.title,
       r.teamName,
+      r.productLineName ?? "",
       r.submitterName,
       STATUS_LABEL[r.status],
       r.priority,
@@ -151,7 +159,7 @@ export async function buildListExport(rows: ListRow[]): Promise<ArrayBuffer> {
       r.updatedAt,
     ]);
   }
-  ws.getColumn(10).numFmt = "yyyy-mm-dd hh:mm";
+  ws.getColumn(11).numFmt = "yyyy-mm-dd hh:mm";
   styleHeader(ws);
   return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }
