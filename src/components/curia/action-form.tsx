@@ -29,6 +29,11 @@ export function ActionForm({
   });
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => {
+    // Runs only after hydration. E2E tests use this to avoid typing into a
+    // server-rendered form that React is about to replace.
+    ref.current?.setAttribute("data-hydrated", "true");
+  }, []);
+  useEffect(() => {
     if (state.ok && state.message) toast.success(state.message);
     if (state.ok && resetOnSuccess) ref.current?.reset();
   }, [state, resetOnSuccess]);

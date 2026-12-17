@@ -2,7 +2,7 @@
 
 import { FileSpreadsheet } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
 export function UploadForm({ teams }: { teams: { id: string; name: string }[] }) {
@@ -10,9 +10,14 @@ export function UploadForm({ teams }: { teams: { id: string; name: string }[] })
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [fileName, setFileName] = useState("");
+  const ref = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    ref.current?.setAttribute("data-hydrated", "true");
+  }, []);
 
   return (
     <form
+      ref={ref}
       className="flex flex-col gap-4"
       onSubmit={async (e) => {
         e.preventDefault();

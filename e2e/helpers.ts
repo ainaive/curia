@@ -1,4 +1,4 @@
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 
 export const FAKE_URL = "http://localhost:4110";
 
@@ -30,4 +30,9 @@ export async function closeIssue(repo: string, number: number) {
     body: JSON.stringify({ state: "closed" }),
   });
   expect(res.ok).toBe(true);
+}
+
+/** Wait for an ActionForm's enhanced submit path (it marks itself after hydration). */
+export async function waitForHydratedForm(form: Locator): Promise<void> {
+  await expect(form).toHaveAttribute("data-hydrated", "true");
 }
