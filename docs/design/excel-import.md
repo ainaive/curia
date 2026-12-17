@@ -33,8 +33,9 @@ The file goes as multipart to `/api/import/upload`; it is not uploaded to Blob. 
 
 - **Size:** 4 MB, which stays inside Vercel's 4.5 MB body limit.
 - **Shape:** the first visible sheet that has a header row and at least one data row is used, up
-  to 30 columns and 1000 rows. Hidden worksheets and the generated 说明/选项 helper sheets are
-  skipped.
+  to 30 columns and 1000 rows. Hidden worksheets are skipped, and a sheet named 说明/选项 is
+  skipped only when its header row matches the generated helper structure (字段/说明 or
+  团队/产品线), so a team's own sheet with those names still imports.
 - **Format:** dates are converted to ISO, Excel hyperlinks are kept with their cell values, and a
   file that isn't `.xlsx` is rejected with a readable error.
 
@@ -83,7 +84,9 @@ unique punctuation-folded match) are not written, and stored mappings for such a
 ignored when the template is loaded. Manual mappings for genuinely ambiguous folded names stay.
 The current name/alias table therefore wins: saving an alias does not also bake its raw value
 into the template, and deleting or reassigning an alias changes how the next import routes that
-value.
+value. Alias additions and deletions remove only stored mappings whose raw value the changed
+alias matches — the sheet's source names are gone by then, so re-resolving every mapping would
+erase manual choices that were saved precisely because several spellings folded together.
 
 Coming back to change which column feeds which field clears every row's 合并两行 and +1 decision,
 because the new titles can match different rows or requirements. Skips and 仍然导入 stay, as do

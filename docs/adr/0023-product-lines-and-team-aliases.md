@@ -50,10 +50,11 @@ heuristic.
   while an unknown spelling still asks for a decision. Team value mappings
   that current names or aliases resolve (exactly or by a unique folded match)
   are kept out of reusable mapping templates; genuinely ambiguous manual
-  mappings remain. Stored mappings for an alias-resolved value are removed
-  when an alias is added or deleted and ignored when a template is loaded, so
-  changing the alias table takes effect on the next import instead of being
-  shadowed by a saved raw-value mapping.
+  mappings remain. Stored mappings for an alias-resolved value are ignored
+  when a template is loaded, and when an alias is added or deleted only the
+  mappings whose raw value that alias matches are removed — the sheet's source
+  names are gone by then, so re-resolving every mapping would erase manual
+  choices saved precisely because several spellings folded together.
 - The specific aliases (`openjiuwen社区` → `openJiuwen`, and so on) are data an
   administrator adds. Case-only variants already match without an alias.
 - Existing duplicate team records and their requirements are not moved or
