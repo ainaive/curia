@@ -76,13 +76,30 @@ function cellLink(cell: ExcelJS.Cell): string | undefined {
 }
 
 function markdownText(value: string): string {
-  return value.replace(/[\\[\]`*_{}]/g, "\\$&");
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[\\[\]`*_{}]/g, "\\$&");
+}
+
+function markdownUrl(url: string): string {
+  return url
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "%3C")
+    .replace(/>/g, "%3E")
+    .replace(/"/g, "%22")
+    .replace(/\\/g, "%5C")
+    .replace(/ /g, "%20")
+    .replace(/\t/g, "%09")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
 }
 
 /** A plus-one comment keeps a reference's display text and its destination. */
 function externalRefComment(ref: ExternalRef): string {
   const text = markdownText(`${ref.label}：${ref.value}`);
-  return ref.url ? `[${text}](<${ref.url}>)` : text;
+  return ref.url ? `[${text}](<${markdownUrl(ref.url)}>)` : text;
 }
 
 /** First sheet with a header row and at least one data row. */

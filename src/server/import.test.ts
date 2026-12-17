@@ -324,7 +324,7 @@ describe("import flow", () => {
           "MR 支持多人会签审批",
           "",
           "RR-9",
-          "https://gitcode.example/issues/9",
+          "https://example.com/a>b?x=&copy;",
         ],
         ["", "", "支付中台", "支付回调签名校验工具", "", "", ""],
       ]),
@@ -343,7 +343,7 @@ describe("import flow", () => {
     const [added] = await db.select().from(comment);
     expect(added.bodyMd).toContain("[RR单：RR-9](<https://example.com/rr/1>)");
     expect(added.bodyMd).toContain(
-      "[用户issue：https://gitcode.example/issues/9](<https://gitcode.example/issues/9>)",
+      "[用户issue：https://example.com/a&gt;b?x=&amp;copy;](<https://example.com/a%3Eb?x=&amp;copy;>)",
     );
     const [target] = await db
       .select()
