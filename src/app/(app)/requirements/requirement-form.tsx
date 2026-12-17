@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { PriorityBadge, StatusChip } from "@/components/curia/status-chip";
+import { useFormAction } from "@/components/curia/use-form-action";
 import { Button } from "@/components/ui/button";
 import {
   IMPACT_LABEL,
@@ -158,7 +159,7 @@ export function RequirementForm({
   /** Teams the user is a liaison for: submitting for them counts as confirming. */
   liaisonTeamIds?: string[];
 }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(saveRequirement, {
+  const { state, pending, onSubmit } = useFormAction<FormState>(saveRequirement, {
     ok: true,
   });
   const [v, setV] = useState(initial);
@@ -194,7 +195,7 @@ export function RequirementForm({
   const skipsConfirmation = privileged || liaisonTeamIds.includes(v.teamId);
 
   return (
-    <form action={action} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]" noValidate>
+    <form onSubmit={onSubmit} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]" noValidate>
       {v.id && <input type="hidden" name="id" value={v.id} />}
       {v.code && <input type="hidden" name="code" value={v.code} />}
 

@@ -30,6 +30,13 @@ test("submitter files a requirement", async ({ browser }) => {
   await page
     .getByLabel("需求描述")
     .fill("【背景】资金相关变更需两人以上审批。\n\n【期望】支持会签规则。");
+  // A validation error must keep what was already typed, not wipe the form.
+  await page.getByRole("button", { name: "提交需求" }).click();
+  await expect(page.getByText("请检查标红的字段")).toBeVisible();
+  await expect(page.getByLabel("需求标题")).toHaveValue(TITLE);
+  await expect(page.getByLabel("需求描述")).toHaveValue(
+    "【背景】资金相关变更需两人以上审批。\n\n【期望】支持会签规则。",
+  );
   await page.getByRole("radiogroup", { name: "业务价值" }).getByText("关键").click();
   await page.getByText("多个团队").click();
   await page.getByRole("radiogroup", { name: "紧急程度" }).getByText("高").click();
@@ -56,7 +63,17 @@ test("liaison confirms, RAT accepts with a reason", async ({ browser }) => {
   const dialog = rat.getByRole("dialog");
   await dialog.getByRole("button", { name: "确定" }).click();
   await expect(dialog.getByRole("alert")).toContainText("请填写决议理由");
+  // Trigger a second validation error after typing: the dialog must keep the
+  // values instead of resetting the form.
   await dialog.getByLabel(/决议理由/).fill("支付与安全合规均有会签诉求，同意接受。");
+  await dialog.getByLabel("会议").fill("第 24 次例会");
+  await dialog.getByText("重复", { exact: true }).click();
+  await dialog.getByRole("button", { name: "确定" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("请选择与之重复的需求");
+  await expect(dialog.getByLabel(/决议理由/)).toHaveValue("支付与安全合规均有会签诉求，同意接受。");
+  await expect(dialog.getByLabel("会议")).toHaveValue("第 24 次例会");
+  await dialog.getByLabel("会议").fill("");
+  await dialog.getByText("接受", { exact: true }).click();
   await dialog.getByRole("button", { name: "确定" }).click();
   await expect(rat.getByText("待评审池为空。")).toBeVisible();
 });

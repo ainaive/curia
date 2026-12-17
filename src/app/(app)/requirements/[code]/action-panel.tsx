@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { useFormAction } from "@/components/curia/use-form-action";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -40,7 +41,7 @@ const inputCls =
   "h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function useTransitionForm(onDone?: () => void) {
-  const [state, action, pending] = useActionState<FormState, FormData>(runTransition, { ok: true });
+  const { state, pending, onSubmit } = useFormAction<FormState>(runTransition, { ok: true });
   useEffect(() => {
     if (state.ok && state.message) {
       toast.success(state.message);
@@ -48,7 +49,7 @@ function useTransitionForm(onDone?: () => void) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
-  return { state, action, pending };
+  return { state, pending, onSubmit };
 }
 
 function ErrorLine({ state }: { state: FormState }) {
@@ -71,9 +72,9 @@ function QuickAction({
   label: string;
   variant?: "default" | "outline";
 }) {
-  const { state, action, pending } = useTransitionForm();
+  const { state, pending, onSubmit } = useTransitionForm();
   return (
-    <form action={action} className="contents">
+    <form onSubmit={onSubmit} className="contents">
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="kind" value={kind} />
       <Button type="submit" variant={variant} disabled={pending} className="h-10">
@@ -105,7 +106,7 @@ function DialogAction({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const { state, action, pending } = useTransitionForm(() => setOpen(false));
+  const { state, pending, onSubmit } = useTransitionForm(() => setOpen(false));
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -114,7 +115,7 @@ function DialogAction({
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
-        <form action={action} className="flex flex-col gap-4">
+        <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             {description && <DialogDescription>{description}</DialogDescription>}
