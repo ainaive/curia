@@ -65,7 +65,9 @@ The user maps each column to a Curia field, or to 不导入. The rules:
   liaisons are added automatically.
 - team matching tries an exact (case/width-insensitive) name first, then a unique match after
   folding spaces and punctuation. A value that matches several teams after folding is left for
-  manual value mapping instead of being assigned to an arbitrary team.
+  manual value mapping instead of being assigned to an arbitrary team. The same applies when
+  several distinct source names fold to the same key (C++ and C# both fold to `c`): even if only
+  one of those teams exists, the unmatched name stays unresolved for manual mapping.
 
 The 保存为本团队映射模板 checkbox (on by default) upserts the team's template, keyed by header
 text so that reordered columns still match.
