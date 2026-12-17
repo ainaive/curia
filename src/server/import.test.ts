@@ -3,9 +3,11 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
   comment,
+  importJob,
   mappingTemplate,
   notification,
   plusOne,
+  requestingTeamAlias,
   requirement,
   requirementEvent,
 } from "@/db/schema";
@@ -25,7 +27,7 @@ import {
   updateMapping,
   updateRow,
 } from "./import";
-import { addTeamAlias, createProductLine } from "./admin";
+import { addTeamAlias, createProductLine, removeTeamAlias } from "./admin";
 import { createRequirement } from "./requirements";
 
 let w: World;
@@ -209,6 +211,126 @@ describe("import flow", () => {
     const second = await startJob();
     const next = await getImportReview(w.liaison, second);
     expect(next.job.mapping.values).toEqual({ team: { 支付组: w.pay } });
+  });
+
+  test("a conflicting alias rolls back the mapping and template", async () => {
+    await addTeamAlias(w.admin, w.fe, "冲突别名");
+    const { sheet } = await parseWorkbook(
+      await buildHistoryWorkbook([["", "", "回滚团队", "E2E rollback mapping", "", "", ""]]),
+    );
+    const id = await createImportJob(w.admin, {
+      teamId: w.pay,
+      fileName: "回滚.xlsx",
+      sheet,
+    });
+    const { job } = await getImportReview(w.admin, id);
+    const mapping = {
+      ...job.mapping,
+      values: { ...job.mapping.values, team: { 回滚团队: w.pay } },
+    };
+    await expect(
+      updateMapping(w.admin, id, mapping, true, [{ teamId: w.pay, alias: "冲突别名" }]),
+    ).rejects.toThrow("别名");
+    const [after] = await db.select().from(importJob).where(eq(importJob.id, id));
+    expect(after.status).toBe("mapping");
+    expect(after.mapping.values.team?.["回滚团队"]).toBeUndefined();
+    const templates = await db
+      .select()
+      .from(mappingTemplate)
+      .where(eq(mappingTemplate.teamId, w.pay));
+    expect(templates).toEqual([]);
+  });
+
+  test("an alias mapping is not saved in the reusable template", async () => {
+    const alias = "模板排除别名";
+    const { sheet } = await parseWorkbook(
+      await buildHistoryWorkbook([["", "", alias, "E2E template alias exclusion", "", "", ""]]),
+    );
+    const id = await createImportJob(w.admin, {
+      teamId: w.pay,
+      fileName: "排除.xlsx",
+      sheet,
+    });
+    const { job } = await getImportReview(w.admin, id);
+    const mapping = {
+      ...job.mapping,
+      values: { ...job.mapping.values, team: { [alias]: w.pay } },
+    };
+    expect(await updateMapping(w.admin, id, mapping, true, [{ teamId: w.pay, alias }])).toBe(1);
+    const [template] = await db
+      .select()
+      .from(mappingTemplate)
+      .where(eq(mappingTemplate.teamId, w.pay));
+    expect(template.values.team?.[alias]).toBeUndefined();
+
+    const [aliasRow] = await db
+      .select()
+      .from(requestingTeamAlias)
+      .where(eq(requestingTeamAlias.alias, alias));
+    await removeTeamAlias(w.admin, aliasRow.id);
+    const second = await createImportJob(w.admin, {
+      teamId: w.pay,
+      fileName: "排除.xlsx",
+      sheet,
+    });
+    const next = await getImportReview(w.admin, second);
+    expect(next.job.mapping.values.team?.[alias]).toBeUndefined();
+    expect(next.summary.error).toBe(1);
+  });
+
+  test("promoting a raw value to an alias clears its stored template mapping", async () => {
+    const raw = "模板清理团队";
+    await db.insert(mappingTemplate).values({
+      teamId: w.pay,
+      headers: {},
+      values: { team: { [raw]: w.fe } },
+      updatedById: w.admin.id,
+    });
+    await addTeamAlias(w.admin, w.pay, raw);
+    const [template] = await db
+      .select()
+      .from(mappingTemplate)
+      .where(eq(mappingTemplate.teamId, w.pay));
+    expect(template.values.team?.[raw]).toBeUndefined();
+  });
+
+  test("removing an alias clears its stored template mapping", async () => {
+    const raw = "删除别名清理";
+    const alias = await addTeamAlias(w.admin, w.pay, raw);
+    await db.insert(mappingTemplate).values({
+      teamId: w.pay,
+      headers: {},
+      values: { team: { [raw]: w.fe } },
+      updatedById: w.admin.id,
+    });
+    await removeTeamAlias(w.admin, alias.id);
+    const [template] = await db
+      .select()
+      .from(mappingTemplate)
+      .where(eq(mappingTemplate.teamId, w.pay));
+    expect(template.values.team?.[raw]).toBeUndefined();
+  });
+
+  test("a current team alias wins over a stored template mapping", async () => {
+    const raw = "模板冲突团队";
+    await addTeamAlias(w.admin, w.pay, raw);
+    await db.insert(mappingTemplate).values({
+      teamId: w.pay,
+      headers: {},
+      values: { team: { [raw]: w.fe } },
+      updatedById: w.admin.id,
+    });
+    const { sheet } = await parseWorkbook(
+      await buildHistoryWorkbook([["", "", raw, "E2E template conflict", "", "", ""]]),
+    );
+    const id = await createImportJob(w.admin, {
+      teamId: w.pay,
+      fileName: "冲突.xlsx",
+      sheet,
+    });
+    const review = await getImportReview(w.admin, id);
+    expect(review.job.mapping.values.team?.[raw]).toBeUndefined();
+    expect(review.validated[0].values.teamId).toBe(w.pay);
   });
 
   test("historical import maps source statuses, external refs and hyperlinks", async () => {

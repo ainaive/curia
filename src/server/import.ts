@@ -27,6 +27,7 @@ import {
 import {
   autoMapColumns,
   orphanedMerges,
+  teamExactKey,
   validateRows,
   type ImportContext,
   type ImportField,
@@ -36,6 +37,7 @@ import {
 } from "@/domain/import";
 import { requirementCode, type ExternalRef } from "@/domain/model";
 import { suggestPriority } from "@/domain/priority";
+import { addTeamAliasesInTransaction } from "./admin";
 import { ServiceError, userIsAdmin, type ServiceUser } from "./actor";
 import { liaisonIds, notify } from "./notify";
 
@@ -167,6 +169,20 @@ function withoutStatus(mapping: ImportMappingInput): ImportMappingInput {
   return { columns, values };
 }
 
+/** A team value that a current team name or alias resolves must not be stored in a reusable template. */
+function withoutResolvableTeamMappings(
+  values: ImportMappingInput["values"],
+  teamNames: string[],
+  aliasNames: string[],
+): ImportMappingInput["values"] {
+  if (!values.team) return values;
+  const keys = new Set([...teamNames, ...aliasNames].map(teamExactKey));
+  const team = Object.fromEntries(
+    Object.entries(values.team).filter(([raw]) => !keys.has(teamExactKey(raw))),
+  );
+  return { ...values, team };
+}
+
 async function loadJob(u: ServiceUser, id: string, tx: Executor = db, lock = false) {
   const query = tx.select().from(importJob).where(eq(importJob.id, id));
   const [job] = await (lock ? query.for("update") : query);
@@ -180,7 +196,11 @@ export async function createImportJob(
   u: ServiceUser,
   { teamId, fileName, sheet }: { teamId: string; fileName: string; sheet: ParsedSheet },
 ) {
-  const teams = await db.select({ id: requestingTeam.id }).from(requestingTeam);
+  const [teams, aliases, [template]] = await Promise.all([
+    db.select({ id: requestingTeam.id, name: requestingTeam.name }).from(requestingTeam),
+    db.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias),
+    db.select().from(mappingTemplate).where(eq(mappingTemplate.teamId, teamId)),
+  ]);
   if (
     !allowedTeamIds(
       u,
@@ -189,13 +209,13 @@ export async function createImportJob(
   ) {
     throw new ServiceError("只有该团队的接口人或管理员可以导入");
   }
-  const [template] = await db
-    .select()
-    .from(mappingTemplate)
-    .where(eq(mappingTemplate.teamId, teamId));
   const initial: ImportMappingInput = {
     columns: autoMapColumns(sheet.header, template?.headers),
-    values: template?.values ?? {},
+    values: withoutResolvableTeamMappings(
+      template?.values ?? {},
+      teams.map((t) => t.name),
+      aliases.map((a) => a.alias),
+    ),
   };
   const mapping = userIsAdmin(u) ? initial : withoutStatus(initial);
   const [job] = await db
@@ -272,11 +292,15 @@ export async function updateMapping(
   id: string,
   mapping: ImportMappingInput,
   saveTemplate: boolean,
+  aliases: { teamId: string; alias: string }[] = [],
 ) {
   assertHistoricalImport(u, mapping);
+  if (aliases.length > 0 && !userIsAdmin(u)) {
+    throw new ServiceError("只有管理员可以保存团队别名");
+  }
   // Locked, like updateRow: both rewrite the job's JSON, and without the lock
   // one save could overwrite the other's change with an older copy.
-  const job = await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const job = await loadJob(u, id, tx, true);
     if (job.status === "done") throw new ServiceError("该导入已完成");
     // A different column layout can change which rows are duplicates of
@@ -290,23 +314,34 @@ export async function updateMapping(
       .update(importJob)
       .set({ mapping, status: "review", ...(remapped ? { rows } : {}) })
       .where(eq(importJob.id, id));
-    return job;
-  });
-  if (saveTemplate) {
-    const templateMapping = withoutStatus(mapping);
-    const headers: Record<string, ImportField> = {};
-    for (const [i, field] of Object.entries(templateMapping.columns)) {
-      const h = job.header[Number(i)];
-      if (h) headers[h] = field;
+    const created =
+      aliases.length > 0 ? (await addTeamAliasesInTransaction(tx, aliases)).created.length : 0;
+    if (saveTemplate) {
+      const templateMapping = withoutStatus(mapping);
+      const [teamRows, aliasRows] = await Promise.all([
+        tx.select({ name: requestingTeam.name }).from(requestingTeam),
+        tx.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias),
+      ]);
+      const values = withoutResolvableTeamMappings(
+        templateMapping.values,
+        teamRows.map((t) => t.name),
+        aliasRows.map((a) => a.alias),
+      );
+      const headers: Record<string, ImportField> = {};
+      for (const [i, field] of Object.entries(templateMapping.columns)) {
+        const h = job.header[Number(i)];
+        if (h) headers[h] = field;
+      }
+      await tx
+        .insert(mappingTemplate)
+        .values({ teamId: job.teamId, headers, values, updatedById: u.id })
+        .onConflictDoUpdate({
+          target: mappingTemplate.teamId,
+          set: { headers, values, updatedById: u.id },
+        });
     }
-    await db
-      .insert(mappingTemplate)
-      .values({ teamId: job.teamId, headers, values: templateMapping.values, updatedById: u.id })
-      .onConflictDoUpdate({
-        target: mappingTemplate.teamId,
-        set: { headers, values: templateMapping.values, updatedById: u.id },
-      });
-  }
+    return created;
+  });
 }
 
 export async function updateRow(

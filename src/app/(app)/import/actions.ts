@@ -6,7 +6,7 @@ import type { ActionResult } from "@/components/curia/action-form";
 import { IMPORT_FIELDS, type ImportField, type ImportMappingInput } from "@/domain/import";
 import { requireAdmin, requireUser } from "@/lib/auth/session";
 import { ServiceError, userIsAdmin } from "@/server/actor";
-import { addTeamAliases, createRequestingTeams } from "@/server/admin";
+import { createRequestingTeams } from "@/server/admin";
 import { commitImport, updateMapping, updateRow } from "@/server/import";
 
 function fail(error: unknown): ActionResult {
@@ -55,10 +55,13 @@ export async function saveMappingAction(_: ActionResult, form: FormData): Promis
       if (!teamId) throw new ServiceError(`请先为团队值「${alias}」选择团队`);
       return { teamId, alias };
     });
-    await updateMapping(user, id, mapping, form.get("saveTemplate") === "on");
-    if (aliasEntries.length > 0) {
-      createdAliases = (await addTeamAliases(user, aliasEntries)).created.length;
-    }
+    createdAliases = await updateMapping(
+      user,
+      id,
+      mapping,
+      form.get("saveTemplate") === "on",
+      aliasEntries,
+    );
   } catch (error) {
     return fail(error);
   }

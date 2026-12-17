@@ -421,6 +421,38 @@ describe("validateRows", () => {
     expect(v.map((row) => row.values.teamId)).toEqual(["t-jiuwen", "t-jiuwen", "t-jiuwen"]);
   });
 
+  test("name and alias spellings for the same team do not create ambiguity", () => {
+    const teamCtx: ImportContext = {
+      ...ctx,
+      teams: [{ id: "t-jiuwen", name: "OpenJiuwen", aliases: ["Open-Jiuwen"] }],
+      allowedTeamIds: new Set(["t-jiuwen"]),
+    };
+    const [row] = validateRows(
+      [{ rowNumber: 2, cells: ["一个团队别名需求", "Open Jiuwen"] }],
+      { columns: { 0: "title", 1: "team" }, values: {} },
+      teamCtx,
+    );
+    expect(row.values.teamId).toBe("t-jiuwen");
+  });
+
+  test("punctuation-only aliases match exactly but never fold to other values", () => {
+    const teamCtx: ImportContext = {
+      ...ctx,
+      teams: [{ id: "t-dash", name: "Dash", aliases: ["-"] }],
+      allowedTeamIds: new Set(["t-dash"]),
+    };
+    const rows = validateRows(
+      [
+        { rowNumber: 2, cells: ["一个团队别名需求", "/"] },
+        { rowNumber: 3, cells: ["另一个团队别名需求", "-"] },
+      ],
+      { columns: { 0: "title", 1: "team" }, values: {} },
+      teamCtx,
+    );
+    expect(rows[0].values.teamId).toBeNull();
+    expect(rows[1].values.teamId).toBe("t-dash");
+  });
+
   test("product line values map and unknown values need a mapping", () => {
     const productLineCtx: ImportContext = {
       ...ctx,

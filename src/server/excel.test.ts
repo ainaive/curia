@@ -10,6 +10,26 @@ describe("buildTemplate", () => {
     expect(TEMPLATE_HEADERS).toContain("产品线");
     expect(sheet.getRow(1).getCell(4).value).toBe("产品线");
     expect(sheet.getRow(2).getCell(4).value).toBe("计算产品线");
-    expect(sheet.getRow(2).getCell(4).dataValidation?.formulae?.[0]).toContain("计算产品线");
+    const options = workbook.getWorksheet("选项")!;
+    expect(options.getCell("A2").value).toBe("支付中台");
+    expect(options.getCell("B2").value).toBe("计算产品线");
+    expect(options.state).toBe("hidden");
+    expect(sheet.getRow(2).getCell(3).dataValidation?.formulae?.[0]).toBe("'选项'!$A$2:$A$2");
+    expect(sheet.getRow(2).getCell(4).dataValidation?.formulae?.[0]).toBe("'选项'!$B$2:$B$2");
+  });
+});
+
+describe("buildTemplate options", () => {
+  test("commas and quotes stay in cells, not in validation formulas", async () => {
+    const team = "支付,中台";
+    const productLine = '计算"产品线,一期';
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await buildTemplate([team], [productLine]));
+    const sheet = workbook.getWorksheet("需求清单")!;
+    const options = workbook.getWorksheet("选项")!;
+    expect(options.getCell("A2").value).toBe(team);
+    expect(options.getCell("B2").value).toBe(productLine);
+    expect(sheet.getRow(2).getCell(3).dataValidation?.formulae?.[0]).toBe("'选项'!$A$2:$A$2");
+    expect(sheet.getRow(2).getCell(4).dataValidation?.formulae?.[0]).toBe("'选项'!$B$2:$B$2");
   });
 });

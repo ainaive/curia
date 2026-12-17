@@ -6,6 +6,7 @@ import { and, eq, ne, sql } from "drizzle-orm";
 import { db, type Executor } from "@/db";
 import {
   devTeam,
+  mappingTemplate,
   productLine,
   release,
   requestingTeam,
@@ -131,41 +132,74 @@ export async function renameRequestingTeam(u: ServiceUser, id: string, teamName:
   });
 }
 
+/** An alias becomes the global way to route that raw value, so drop any team-specific template mapping. */
+async function removeTeamMappingsFromTemplates(tx: Executor, rawValues: string[]) {
+  if (rawValues.length === 0) return;
+  const keys = new Set(rawValues.map(teamExactKey));
+  const templates = await tx
+    .select({ teamId: mappingTemplate.teamId, values: mappingTemplate.values })
+    .from(mappingTemplate);
+  for (const template of templates) {
+    const team = template.values.team;
+    if (!team) continue;
+    const kept = Object.fromEntries(
+      Object.entries(team).filter(([raw]) => !keys.has(teamExactKey(raw))),
+    );
+    if (Object.keys(kept).length === Object.keys(team).length) continue;
+    const values = { ...template.values };
+    if (Object.keys(kept).length === 0) delete values.team;
+    else values.team = kept;
+    await tx
+      .update(mappingTemplate)
+      .set({ values })
+      .where(eq(mappingTemplate.teamId, template.teamId));
+  }
+}
+
+export async function addTeamAliasesInTransaction(
+  tx: Executor,
+  entries: { teamId: string; alias: string }[],
+) {
+  if (entries.length === 0) return { created: [] as (typeof requestingTeamAlias.$inferSelect)[] };
+  await lockTeamNames(tx);
+  const teams = await tx
+    .select({ id: requestingTeam.id, name: requestingTeam.name })
+    .from(requestingTeam);
+  const teamIds = new Set(teams.map((t) => t.id));
+  const teamKeys = new Set(teams.map((t) => teamExactKey(t.name)));
+  const aliases = await tx
+    .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
+    .from(requestingTeamAlias);
+  const owners = new Map(aliases.map((a) => [teamExactKey(a.alias), a.teamId]));
+  const toCreate: { teamId: string; alias: string; aliasKey: string }[] = [];
+  for (const entry of entries) {
+    if (!teamIds.has(entry.teamId)) throw new ServiceError("团队不存在");
+    const a = name(entry.alias, "团队别名", 80);
+    const key = teamExactKey(a);
+    if (teamKeys.has(key)) throw new ServiceError(`团队「${a}」已存在`);
+    const owner = owners.get(key);
+    if (owner && owner !== entry.teamId) throw new ServiceError(`别名「${a}」已存在`);
+    if (owner === entry.teamId) continue;
+    owners.set(key, entry.teamId);
+    toCreate.push({ teamId: entry.teamId, alias: a, aliasKey: key });
+  }
+  const inserted =
+    toCreate.length === 0
+      ? []
+      : await unique(
+          () => tx.insert(requestingTeamAlias).values(toCreate).returning(),
+          "团队别名已存在",
+        );
+  await removeTeamMappingsFromTemplates(
+    tx,
+    entries.map((entry) => entry.alias),
+  );
+  return { created: inserted };
+}
+
 export async function addTeamAliases(u: ServiceUser, entries: { teamId: string; alias: string }[]) {
   assertAdmin(u);
-  if (entries.length === 0) return { created: [] as (typeof requestingTeamAlias.$inferSelect)[] };
-  return db.transaction(async (tx) => {
-    await lockTeamNames(tx);
-    const teams = await tx
-      .select({ id: requestingTeam.id, name: requestingTeam.name })
-      .from(requestingTeam);
-    const teamIds = new Set(teams.map((t) => t.id));
-    const teamKeys = new Set(teams.map((t) => teamExactKey(t.name)));
-    const aliases = await tx
-      .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
-      .from(requestingTeamAlias);
-    const owners = new Map(aliases.map((a) => [teamExactKey(a.alias), a.teamId]));
-    const toCreate: { teamId: string; alias: string; aliasKey: string }[] = [];
-    for (const entry of entries) {
-      if (!teamIds.has(entry.teamId)) throw new ServiceError("团队不存在");
-      const a = name(entry.alias, "团队别名", 80);
-      const key = teamExactKey(a);
-      if (teamKeys.has(key)) throw new ServiceError(`团队「${a}」已存在`);
-      const owner = owners.get(key);
-      if (owner && owner !== entry.teamId) throw new ServiceError(`别名「${a}」已存在`);
-      if (owner === entry.teamId) continue;
-      owners.set(key, entry.teamId);
-      toCreate.push({ teamId: entry.teamId, alias: a, aliasKey: key });
-    }
-    if (toCreate.length === 0) {
-      return { created: [] as (typeof requestingTeamAlias.$inferSelect)[] };
-    }
-    const inserted = await unique(
-      () => tx.insert(requestingTeamAlias).values(toCreate).returning(),
-      "团队别名已存在",
-    );
-    return { created: inserted };
-  });
+  return db.transaction((tx) => addTeamAliasesInTransaction(tx, entries));
 }
 
 export async function addTeamAlias(u: ServiceUser, teamId: string, alias: string) {
@@ -178,7 +212,12 @@ export async function removeTeamAlias(u: ServiceUser, aliasId: string) {
   assertAdmin(u);
   await db.transaction(async (tx) => {
     await lockTeamNames(tx);
+    const [alias] = await tx
+      .select({ alias: requestingTeamAlias.alias })
+      .from(requestingTeamAlias)
+      .where(eq(requestingTeamAlias.id, aliasId));
     await tx.delete(requestingTeamAlias).where(eq(requestingTeamAlias.id, aliasId));
+    if (alias) await removeTeamMappingsFromTemplates(tx, [alias.alias]);
   });
 }
 

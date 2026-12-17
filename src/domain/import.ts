@@ -150,12 +150,12 @@ export interface NamedOption {
 
 function makeNameResolver(options: NamedOption[], sourceNames: Iterable<string> = []) {
   const ids = new Set(options.map((t) => t.id));
-  const exact = new Map<string, string[]>();
-  const fuzzy = new Map<string, string[]>();
-  const add = (map: Map<string, string[]>, name: string, id: string) => {
-    const list = map.get(name) ?? [];
-    list.push(id);
-    map.set(name, list);
+  const exact = new Map<string, Set<string>>();
+  const fuzzy = new Map<string, Set<string>>();
+  const add = (map: Map<string, Set<string>>, name: string, id: string) => {
+    const set = map.get(name) ?? new Set<string>();
+    set.add(id);
+    map.set(name, set);
   };
   for (const t of options) {
     add(exact, teamExactKey(t.name), t.id);
@@ -180,16 +180,18 @@ function makeNameResolver(options: NamedOption[], sourceNames: Iterable<string> 
   const byName = (raw: string): NameResolution => {
     const exactIds = exact.get(teamExactKey(raw));
     if (exactIds) {
-      return exactIds.length === 1
-        ? { id: exactIds[0], reason: "exact" }
-        : { id: null, reason: "ambiguous" };
+      const [id] = exactIds;
+      return exactIds.size === 1 ? { id, reason: "exact" } : { id: null, reason: "ambiguous" };
     }
+    const folded = key(raw);
+    // Punctuation-only values all fold to "", so they must never match each
+    // other through the fuzzy path. An exact alias (e.g. "-") still resolves.
+    if (folded === "") return { id: null, reason: "missing" };
     if (fuzzyIsAmbiguous(raw)) return { id: null, reason: "ambiguous" };
-    const fuzzyIds = fuzzy.get(key(raw));
+    const fuzzyIds = fuzzy.get(folded);
     if (fuzzyIds) {
-      return fuzzyIds.length === 1
-        ? { id: fuzzyIds[0], reason: "fuzzy" }
-        : { id: null, reason: "ambiguous" };
+      const [id] = fuzzyIds;
+      return fuzzyIds.size === 1 ? { id, reason: "fuzzy" } : { id: null, reason: "ambiguous" };
     }
     return { id: null, reason: "missing" };
   };

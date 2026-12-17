@@ -62,10 +62,26 @@ export async function buildTemplate(teams: string[], productLines: string[]): Pr
     allowBlank: true,
     formulae: [`"${values.join(",")}"`],
   });
+  // Reference cells instead of embedding labels in a formula: names can
+  // contain commas or quotes, and the quoted list is also length-limited.
+  const options = wb.addWorksheet("选项");
+  options.state = "hidden";
+  options.getRow(1).values = ["团队", "产品线"];
+  teams.forEach((name, i) => {
+    options.getCell(i + 2, 1).value = name;
+  });
+  productLines.forEach((name, i) => {
+    options.getCell(i + 2, 2).value = name;
+  });
+  const fromOptions = (column: "A" | "B", count: number) => ({
+    type: "list" as const,
+    allowBlank: true,
+    formulae: [`'选项'!$${column}$2:$${column}$${count + 1}`],
+  });
   for (let r = 2; r <= 500; r++) {
-    if (teams.length && teams.join(",").length < 250) ws.getCell(r, 3).dataValidation = list(teams);
-    if (productLines.length && productLines.join(",").length < 250) {
-      ws.getCell(r, 4).dataValidation = list(productLines);
+    if (teams.length) ws.getCell(r, 3).dataValidation = fromOptions("A", teams.length);
+    if (productLines.length) {
+      ws.getCell(r, 4).dataValidation = fromOptions("B", productLines.length);
     }
     ws.getCell(r, 5).numFmt = "yyyy-mm-dd";
     ws.getCell(r, 6).dataValidation = list(["1", "2", "3", "4", "5"]);
