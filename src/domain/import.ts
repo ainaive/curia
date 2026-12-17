@@ -403,12 +403,36 @@ export function withoutResolvableTeamMappings(
   return { ...values, team };
 }
 
-/** True when a stored team value would be routed by this alias (exact or punctuation-folded). */
+/** True when a stored team value is spelled by this alias (exact or punctuation-folded). */
 export function teamValueMatchesAlias(raw: string, alias: string): boolean {
   if (teamExactKey(raw) === teamExactKey(alias)) return true;
   // Punctuation-only values fold to "" and never match through folding.
   const folded = key(raw);
   return folded !== "" && folded === key(alias);
+}
+
+/**
+ * The stored team mappings an alias change makes stale: raw values the
+ * changed aliases are spelled like, and which the names/aliases afterwards
+ * resolve to a team other than the stored one. A value that resolves to
+ * nothing (its alias was deleted) or stays ambiguous (A_B and alias A-B both
+ * fold "A B") needs its manual mapping as much as before, so it is kept.
+ * `teamsAfter` is the table as the next import will see it.
+ */
+export function staleTeamMappings(
+  stored: Record<string, string>,
+  teamsAfter: NamedOption[],
+  changedAliases: string[],
+): string[] {
+  const resolve = makeNameResolver(teamsAfter);
+  return Object.entries(stored)
+    .filter(
+      ([raw, teamId]) =>
+        changedAliases.some((alias) => teamValueMatchesAlias(raw, alias)) &&
+        resolve(raw).id !== null &&
+        resolve(raw).id !== teamId,
+    )
+    .map(([raw]) => raw);
 }
 
 function titleOf(row: RowInput, mapping: ImportMappingInput): string {

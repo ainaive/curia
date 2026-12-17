@@ -10,6 +10,7 @@ import {
   validateRows,
   withoutResolvableTeamMappings,
   teamValueMatchesAlias,
+  staleTeamMappings,
   type ImportContext,
   type ImportMappingInput,
 } from "./import";
@@ -539,5 +540,46 @@ describe("teamValueMatchesAlias", () => {
     expect(teamValueMatchesAlias("C#", "无关别名")).toBe(false);
     expect(teamValueMatchesAlias("/", "-")).toBe(false);
     expect(teamValueMatchesAlias("-", "-")).toBe(true);
+  });
+});
+
+describe("staleTeamMappings", () => {
+  const teamsAfter = [
+    { id: "t-a", name: "A_B" },
+    { id: "t-b", name: "B", aliases: ["A-B", "A.B"] },
+  ];
+
+  test("keeps a value that stays ambiguous after the alias change", () => {
+    expect(staleTeamMappings({ "A B": "t-c" }, teamsAfter, ["A.B"])).toEqual([]);
+  });
+
+  test("flags a value the changed alias now routes to another team", () => {
+    expect(
+      staleTeamMappings(
+        { "Old Team": "t-stale" },
+        [{ id: "t-b", name: "B", aliases: ["Old-Team"] }],
+        ["Old-Team"],
+      ),
+    ).toEqual(["Old Team"]);
+  });
+
+  test("keeps a value that resolves to the team it already names", () => {
+    expect(
+      staleTeamMappings(
+        { "Old Team": "t-b" },
+        [{ id: "t-b", name: "B", aliases: ["Old-Team"] }],
+        ["Old-Team"],
+      ),
+    ).toEqual([]);
+  });
+
+  test("keeps a value that resolves to nothing once its alias is deleted", () => {
+    expect(
+      staleTeamMappings({ "Old-Team": "t-stale" }, [{ id: "t-b", name: "B" }], ["Old-Team"]),
+    ).toEqual([]);
+  });
+
+  test("leaves values the changed alias does not spell", () => {
+    expect(staleTeamMappings({ Other: "t-x" }, teamsAfter, ["A.B"])).toEqual([]);
   });
 });

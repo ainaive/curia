@@ -300,7 +300,9 @@ describe("import flow", () => {
     expect(template.values.team?.[raw]).toBeUndefined();
   });
 
-  test("removing an alias clears its stored template mapping", async () => {
+  test("removing an alias keeps its stored template mapping", async () => {
+    // Once the alias is gone the value resolves to nothing on its own, so
+    // the manual mapping is the only thing routing it: it is not stale.
     const raw = "删除别名清理";
     const alias = await addTeamAlias(w.admin, w.pay, raw);
     await db.insert(mappingTemplate).values({
@@ -314,7 +316,7 @@ describe("import flow", () => {
       .select()
       .from(mappingTemplate)
       .where(eq(mappingTemplate.teamId, w.pay));
-    expect(template.values.team?.[raw]).toBeUndefined();
+    expect(template.values.team?.[raw]).toBe(w.fe);
   });
 
   test("a current team alias wins over a stored template mapping", async () => {
@@ -368,6 +370,39 @@ describe("import flow", () => {
       .from(mappingTemplate)
       .where(eq(mappingTemplate.teamId, w.pay));
     expect(template.values.team).toEqual({ Classic: w.pay });
+  });
+
+  test("an alias change keeps mappings for values that stay ambiguous", async () => {
+    // A_B and the alias A-B both fold "A B", so the sheet needs a manual
+    // choice; adding or removing a second spelling of the same team must not
+    // take that choice away.
+    await createRequestingTeam(w.admin, "A_B");
+    await addTeamAlias(w.admin, w.fe, "A-B");
+    await db.insert(mappingTemplate).values({
+      teamId: w.pay,
+      headers: {},
+      values: { team: { "A B": w.pay } },
+      updatedById: w.admin.id,
+    });
+    const { sheet } = await parseWorkbook(
+      await buildHistoryWorkbook([["", "", "A B", "E2E ambiguous alias", "", "", ""]]),
+    );
+    const runImport = async () => {
+      const id = await createImportJob(w.admin, { teamId: w.pay, fileName: "歧义.xlsx", sheet });
+      const review = await getImportReview(w.admin, id);
+      expect(review.validated[0].values.teamId).toBe(w.pay);
+      expect(review.summary.error).toBe(0);
+    };
+
+    const extra = await addTeamAlias(w.admin, w.fe, "A.B");
+    await runImport();
+    await removeTeamAlias(w.admin, extra.id);
+    await runImport();
+    const [template] = await db
+      .select()
+      .from(mappingTemplate)
+      .where(eq(mappingTemplate.teamId, w.pay));
+    expect(template.values.team).toEqual({ "A B": w.pay });
   });
 
   test("an unrelated alias change keeps ambiguous manual mappings", async () => {
