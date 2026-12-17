@@ -180,7 +180,9 @@ export async function updateRelease(
   patch: { releaseDate?: string; status?: ReleaseStatus },
 ) {
   assertPlanner(u);
-  if (patch.releaseDate && !ISO.test(patch.releaseDate)) throw new ServiceError("请填写发布日期");
+  if (patch.releaseDate !== undefined && !ISO.test(patch.releaseDate)) {
+    throw new ServiceError("请填写发布日期");
+  }
   if (patch.status && !RELEASE_STATUSES.includes(patch.status)) throw new ServiceError("未知状态");
   await db.transaction(async (tx) => {
     await tx.update(release).set(patch).where(eq(release.id, id));
