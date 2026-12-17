@@ -33,12 +33,13 @@ export async function updateReleaseAction(_: ActionResult, form: FormData): Prom
   const user = await requireUser();
   const status = String(form.get("status") ?? "");
   const releaseDate = String(form.get("releaseDate") ?? "");
+  if (!RELEASE_STATUSES.includes(status as ReleaseStatus)) {
+    return { ok: false, message: "请选择版本状态" };
+  }
   try {
     await updateRelease(user, String(form.get("id")), {
-      ...(RELEASE_STATUSES.includes(status as ReleaseStatus)
-        ? { status: status as ReleaseStatus }
-        : {}),
-      ...(releaseDate ? { releaseDate } : {}),
+      status: status as ReleaseStatus,
+      releaseDate,
     });
   } catch (error) {
     return fail(error);

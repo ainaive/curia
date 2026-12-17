@@ -57,3 +57,13 @@ test("an admin generates and clears the demo data", async ({ browser }) => {
   await expect(admin.getByText(/已清除演示数据（17 条需求）/)).toBeVisible();
   await expect(admin.getByText("当前没有演示数据。")).toBeVisible();
 });
+
+test("an admin action form keeps its input when the action fails", async ({ browser }) => {
+  const admin = await signIn(browser, "admin");
+  await admin.goto("/admin/teams");
+  const login = admin.locator('input[name="login"]').first();
+  await login.fill("@no-such-user");
+  await admin.getByRole("button", { name: "添加成员" }).first().click();
+  await expect(admin.getByText(/找不到用户 @no-such-user/)).toBeVisible();
+  await expect(login).toHaveValue("@no-such-user");
+});

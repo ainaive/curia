@@ -80,4 +80,11 @@ describe("releases", () => {
     const jobs = await db.select().from(job);
     expect(jobs).toEqual([]); // nothing scheduled into it yet
   });
+
+  test("an update cannot clear the release date", async () => {
+    const [rel] = await createRelease(w.rat, "v4.0", "2027-04-30");
+    await expect(updateRelease(w.rat, rel.id, { releaseDate: "" })).rejects.toThrow(
+      "请填写发布日期",
+    );
+  });
 });

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { PriorityBadge, StatusChip } from "@/components/curia/status-chip";
+import { useFormAction } from "@/components/curia/use-form-action";
 import { Button } from "@/components/ui/button";
 import {
   IMPACT_LABEL,
@@ -47,6 +48,32 @@ const TEMPLATE = "【背景】\n\n【期望】\n\n【验收标准】\n1. \n";
 
 const inputCls =
   "h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[invalid=true]:border-destructive";
+
+/** Restores a failed pre-hydration submit from the values the action echoed back. */
+function restoreValues(
+  initial: RequirementFormValues,
+  values: FormState["values"],
+): RequirementFormValues {
+  if (!values) return initial;
+  const value = Number(values.value);
+  return {
+    ...initial,
+    title: values.title,
+    teamId: values.teamId,
+    type: REQUIREMENT_TYPES.find((t) => t === values.type) ?? "",
+    modules: values.modules.filter((m): m is PlatformModule =>
+      (MODULES as readonly string[]).includes(m),
+    ),
+    expectedDate: values.expectedDate,
+    descriptionMd: values.descriptionMd,
+    value: Number.isInteger(value) && value >= 1 && value <= 5 ? value : null,
+    impact: IMPACTS.find((i) => i === values.impact) ?? "",
+    urgency: URGENCIES.find((u) => u === values.urgency) ?? "",
+    urgencyReason: values.urgencyReason,
+    watcherIds: values.watcherIds,
+    onBehalfOf: values.onBehalfOf,
+  };
+}
 
 function Field({
   label,
@@ -158,10 +185,10 @@ export function RequirementForm({
   /** Teams the user is a liaison for: submitting for them counts as confirming. */
   liaisonTeamIds?: string[];
 }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(saveRequirement, {
+  const { state, pending, onSubmit, formAction } = useFormAction<FormState>(saveRequirement, {
     ok: true,
   });
-  const [v, setV] = useState(initial);
+  const [v, setV] = useState<RequirementFormValues>(() => restoreValues(initial, state.values));
   const set = <K extends keyof RequirementFormValues>(k: K, val: RequirementFormValues[K]) =>
     setV((prev) => ({ ...prev, [k]: val }));
   const errors = state.errors ?? {};
@@ -194,7 +221,12 @@ export function RequirementForm({
   const skipsConfirmation = privileged || liaisonTeamIds.includes(v.teamId);
 
   return (
-    <form action={action} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]" noValidate>
+    <form
+      action={formAction}
+      onSubmit={onSubmit}
+      className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]"
+      noValidate
+    >
       {v.id && <input type="hidden" name="id" value={v.id} />}
       {v.code && <input type="hidden" name="code" value={v.code} />}
 

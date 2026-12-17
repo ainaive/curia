@@ -128,6 +128,15 @@ can never wipe `curia`.
   Bind them with `ActionForm` (`src/components/curia/action-form.tsx`), which shows errors inline
   and toasts success messages.
 
+- **Keep typed values when an action fails.** React 19 resets the native fields of a
+  `<form action={fn}>` as soon as the action starts, so a validation error would leave the form
+  empty. `ActionForm` and the other forms the user types into therefore keep the server action
+  bound as `action={formAction}` (the fallback before hydration and without JavaScript) and also
+  pass `onSubmit` from `useFormAction` (`src/components/curia/use-form-action.ts`), which takes
+  over once hydrated and uses a transition to opt out of that reset. Pass both bindings: with
+  only `onSubmit`, a pre-hydration submit falls back to a GET that puts the fields in the URL.
+  Clear fields on success explicitly (`ActionForm` does this with `resetOnSuccess`).
+
 - **Errors** a user can fix are thrown as `ServiceError` with a Chinese message. Anything else
   is logged and shown as "操作失败，请稍后重试".
 - **Language.** UI strings and error messages are Chinese; labels for domain values live in
