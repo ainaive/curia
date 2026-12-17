@@ -51,14 +51,21 @@ The user maps each column to a Curia field, or to 不导入. The rules:
   empty;
 - each field comes from one column, except `externalRefs`, which may collect several columns.
   Their header text labels each reference, and any Excel hyperlink is kept beside its value;
-- cell values the vocabularies don't recognise (支付组, 部分, …) get a value-mapping step.
+- The value-mapping step shows unresolved values (支付组, 部分, …) plus every choice already
+  saved. Re-saving therefore keeps mappings even when their source value no longer appears as
+  unresolved, and selecting the empty option clears a choice.
 - admins can also map a source-status column (`status`) and choose a Curia target for each raw
   value. The allowed targets are `submitted`, `pending_review`, `accepted`, `scheduled`,
   `delivered` and `rejected`; the column and its value map are deliberately not saved in the
   mapping template. These are the only fields whose permissions depend on the caller.
+- every non-empty source status needs an explicit value mapping. A raw cell that happens to
+  equal a Curia status key is not accepted without one.
 - admins see the unmapped team values and may create those teams in bulk. Teams are matched
   case-insensitively; aliases and multi-value cells remain an admin decision, and no members or
   liaisons are added automatically.
+- team matching tries an exact (case/width-insensitive) name first, then a unique match after
+  folding spaces and punctuation. A value that matches several teams after folding is left for
+  manual value mapping instead of being assigned to an arbitrary team.
 
 The 保存为本团队映射模板 checkbox (on by default) upserts the team's template, keyed by header
 text so that reordered columns still match.
@@ -114,6 +121,7 @@ when any duplicate is unresolved, or when no rows are valid. In one transaction 
   error, a skip, a +1 or another merge) or when it no longer has a twin (a remapped column
   changed the titles). The commit refuses with the row numbers until it is resolved;
 - for rows resolved as +1, adds a `plus_one` and a comment on the existing requirement;
+- a +1 row's comment keeps each external reference's label, text and validated http(s) link;
 - notifies each affected team's liaisons once for rows landing in `submitted`, excluding the
   importer;
 - marks the job `done` with `{ imported, skipped, plusOnes, byStatus }`.

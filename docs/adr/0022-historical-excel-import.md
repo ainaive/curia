@@ -20,10 +20,11 @@ import wizard and lose the mapping, review and duplicate controls that already e
 ## Decision
 
 - Add an admin-only source-status mapping to the Excel import. When a status column is mapped,
-  each row's initial status is the admin's chosen target instead of `submitted`. Allowed targets
-  are `submitted`, `pending_review`, `accepted`, `scheduled`, `delivered` and `rejected`; other
-  statuses need an action, a reason, a review date or an original requirement and cannot be set
-  by an import.
+  each row's initial status is the admin's explicitly chosen target instead of `submitted`.
+  Allowed targets are `submitted`, `pending_review`, `accepted`, `scheduled`, `delivered` and
+  `rejected`; other statuses need an action, a reason, a review date or an original requirement
+  and cannot be set by an import. Every non-empty source status needs a value mapping, even when
+  its text happens to equal a Curia status key.
 - This is initialization at creation, not a status transition. The commit still writes an
   `import` event, with the raw source status in `data`, and never fabricates releases, dev-team
   allocations, AtomGit issues or RAT decisions. Historical delivered/scheduled rows may therefore
