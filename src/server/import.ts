@@ -318,10 +318,12 @@ export async function updateMapping(
       aliases.length > 0 ? (await addTeamAliasesInTransaction(tx, aliases)).created.length : 0;
     if (saveTemplate) {
       const templateMapping = withoutStatus(mapping);
-      const [teamRows, aliasRows] = await Promise.all([
-        tx.select({ name: requestingTeam.name }).from(requestingTeam),
-        tx.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias),
-      ]);
+      // A transaction has one connection: read sequentially rather than
+      // racing two queries on the same client.
+      const teamRows = await tx.select({ name: requestingTeam.name }).from(requestingTeam);
+      const aliasRows = await tx
+        .select({ alias: requestingTeamAlias.alias })
+        .from(requestingTeamAlias);
       const values = withoutResolvableTeamMappings(
         templateMapping.values,
         teamRows.map((t) => t.name),
