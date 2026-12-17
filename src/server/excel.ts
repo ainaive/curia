@@ -16,12 +16,15 @@ export const TEMPLATE_OPTIONS_SHEET = "选项";
 
 /**
  * A sheet that shares a helper sheet's name is ours only when its header row
- * matches the generated structure; a team's own 说明 sheet still imports.
+ * is exactly the generated structure; a team's own sheet still imports.
  */
 export function isGeneratedTemplateHelperSheet(name: string, header: string[]): boolean {
-  if (name === TEMPLATE_OPTIONS_SHEET) return header[0] === "团队" && header[1] === "产品线";
-  if (name === TEMPLATE_HELP_SHEET) return header[0] === "字段" && header[1] === "说明";
-  return false;
+  const matches =
+    (name === TEMPLATE_OPTIONS_SHEET && header[0] === "团队" && header[1] === "产品线") ||
+    (name === TEMPLATE_HELP_SHEET && header[0] === "字段" && header[1] === "说明");
+  // The generated helpers have exactly two columns; any further non-empty
+  // header means a team's own worksheet that merely shares the name.
+  return Boolean(matches) && header.every((cell, i) => i < 2 || cell === "");
 }
 
 const HEADER_FILL: ExcelJS.Fill = {

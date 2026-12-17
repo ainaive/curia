@@ -69,4 +69,17 @@ describe("parseWorkbook", () => {
     const parsed = await parseWorkbook(buffer as ArrayBuffer);
     expect(parsed.sheet.name).toBe("Archives");
   });
+
+  test("a sheet named 选项 with extra headers wins over a later sheet", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const options = workbook.addWorksheet("选项");
+    options.addRow(["团队", "产品线", "需求标题"]);
+    options.addRow(["支付中台", "计算产品线", "选项表需求"]);
+    const archives = workbook.addWorksheet("Archives");
+    archives.addRow(["需求标题", "提出团队"]);
+    archives.addRow(["归档需求", "支付中台"]);
+    const buffer = await workbook.xlsx.writeBuffer();
+    const parsed = await parseWorkbook(buffer as ArrayBuffer);
+    expect(parsed.sheet.name).toBe("选项");
+  });
 });

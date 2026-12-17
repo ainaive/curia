@@ -34,8 +34,9 @@ The file goes as multipart to `/api/import/upload`; it is not uploaded to Blob. 
 - **Size:** 4 MB, which stays inside Vercel's 4.5 MB body limit.
 - **Shape:** the first visible sheet that has a header row and at least one data row is used, up
   to 30 columns and 1000 rows. Hidden worksheets are skipped, and a sheet named 说明/选项 is
-  skipped only when its header row matches the generated helper structure (字段/说明 or
-  团队/产品线), so a team's own sheet with those names still imports.
+  skipped only when its header row is exactly the generated helper structure (only 字段/说明
+  or only 团队/产品线), so a team's own sheet with those names — or with extra columns — still
+  imports.
 - **Format:** dates are converted to ISO, Excel hyperlinks are kept with their cell values, and a
   file that isn't `.xlsx` is rejected with a readable error.
 
