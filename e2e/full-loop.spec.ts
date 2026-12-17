@@ -233,47 +233,60 @@ test("an admin creates a product line and reuses a team alias on import", async 
     Buffer.from(await buildProductLineWorkbook({ title, team: alias, productLine })),
   );
 
-  const page = await signIn(browser, "admin");
-  await page.goto("/admin/teams");
-  await waitForHydratedForm(page.locator("form").filter({ has: page.locator("#new-team") }));
-  await page.locator("#new-team").fill(teamName);
-  await page.getByRole("button", { name: "新建团队" }).click();
-  const teamCard = page
-    .locator("section")
-    .filter({ has: page.locator(`input[name="name"][value="${teamName}"]`) });
-  await expect(teamCard).toBeVisible();
-  const aliasForm = teamCard.locator("form").filter({ has: page.locator('input[name="alias"]') });
-  await waitForHydratedForm(aliasForm);
-  await teamCard.locator('input[name="alias"]').fill(alias);
-  await teamCard.getByRole("button", { name: "添加别名" }).click();
-  await expect(teamCard.getByText(alias, { exact: true })).toBeVisible();
+  try {
+    const page = await signIn(browser, "admin");
+    await page.goto("/admin/teams");
+    await waitForHydratedForm(page.locator("form").filter({ has: page.locator("#new-team") }));
+    await page.locator("#new-team").fill(teamName);
+    await page.getByRole("button", { name: "新建团队" }).click();
+    const teamCard = page
+      .locator("section")
+      .filter({ has: page.locator(`input[name="name"][value="${teamName}"]`) });
+    await expect(teamCard).toBeVisible();
+    const aliasForm = teamCard.locator("form").filter({ has: page.locator('input[name="alias"]') });
+    await waitForHydratedForm(aliasForm);
+    await teamCard.locator('input[name="alias"]').fill(alias);
+    await teamCard.getByRole("button", { name: "添加别名" }).click();
+    await expect(teamCard.getByText(alias, { exact: true })).toBeVisible();
 
-  await page.goto("/admin/product-lines");
-  await waitForHydratedForm(
-    page.locator("form").filter({ has: page.locator("#new-product-line") }),
-  );
-  await page.locator("#new-product-line").fill(productLine);
-  await page.getByRole("button", { name: "新建产品线" }).click();
-  await expect(page.locator(`input[name="name"][value="${productLine}"]`)).toBeVisible();
+    await page.goto("/admin/product-lines");
+    await waitForHydratedForm(
+      page.locator("form").filter({ has: page.locator("#new-product-line") }),
+    );
+    await page.locator("#new-product-line").fill(productLine);
+    await page.getByRole("button", { name: "新建产品线" }).click();
+    await expect(page.locator(`input[name="name"][value="${productLine}"]`)).toBeVisible();
 
-  await page.goto("/import");
-  await waitForHydratedForm(
-    page.locator("form").filter({ has: page.locator('input[type="file"]') }),
-  );
-  await page.locator('input[type="file"]').setInputFiles(file);
-  await page.getByRole("button", { name: "上传并识别字段" }).click();
-  await expect(page).toHaveURL(/\/import\/[0-9a-f-]+$/);
-  await waitForHydratedForm(
-    page.locator("form").filter({ has: page.getByRole("button", { name: "下一步：预览与校验" }) }),
-  );
-  await page.getByRole("button", { name: "下一步：预览与校验" }).click();
-  await page.getByRole("button", { name: "确认导入 1 条" }).click();
-  await expect(page.getByText("已导入 1 条需求")).toBeVisible();
+    await page.goto("/import");
+    await waitForHydratedForm(
+      page.locator("form").filter({ has: page.locator('input[type="file"]') }),
+    );
+    await page.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("button", { name: "上传并识别字段" }).click();
+    await expect(page).toHaveURL(/\/import\/[0-9a-f-]+$/);
+    await waitForHydratedForm(
+      page
+        .locator("form")
+        .filter({ has: page.getByRole("button", { name: "下一步：预览与校验" }) }),
+    );
+    await page.getByRole("button", { name: "下一步：预览与校验" }).click();
+    await page.getByRole("button", { name: "确认导入 1 条" }).click();
+    await expect(page.getByText("已导入 1 条需求")).toBeVisible();
 
-  await page.goto(`/requirements?q=${encodeURIComponent(title)}`);
-  await page.getByRole("link", { name: title }).click();
-  await expect(page.getByText(teamName).first()).toBeVisible();
-  await expect(page.getByText(productLine).first()).toBeVisible();
+    await page.goto(`/requirements?q=${encodeURIComponent(title)}`);
+    await page.getByRole("link", { name: title }).click();
+    await expect(page.getByText(teamName).first()).toBeVisible();
+    await expect(page.getByText(productLine).first()).toBeVisible();
+  } finally {
+    // The imported requirement is visible to later specs: withdraw it. The
+    // team, alias and product line have no delete action by design and stay.
+    const page = await signIn(browser, "admin");
+    await page.goto(`/requirements?q=${encodeURIComponent(title)}`);
+    await page.getByRole("link", { name: title }).click();
+    await page.getByRole("button", { name: "撤回" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
+    await expect(page.getByText("已撤回").first()).toBeVisible();
+  }
 });
 
 test("an admin remembers a mapped team value as an alias", async ({ browser }, info) => {
@@ -286,26 +299,46 @@ test("an admin remembers a mapped team value as an alias", async ({ browser }, i
     Buffer.from(await buildHistoryWorkbook([["", "", alias, title, "", "", ""]])),
   );
 
-  const page = await signIn(browser, "admin");
-  await page.goto("/import");
-  await waitForHydratedForm(
-    page.locator("form").filter({ has: page.locator('input[type="file"]') }),
-  );
-  await page.locator('input[type="file"]').setInputFiles(file);
-  await page.getByRole("button", { name: "上传并识别字段" }).click();
-  await expect(page).toHaveURL(/\/import\/[0-9a-f-]+$/);
-  await waitForHydratedForm(
-    page.locator("form").filter({ has: page.getByRole("button", { name: "下一步：预览与校验" }) }),
-  );
-  await page.locator('select[name^="val:team:"]').selectOption({ label: "支付中台" });
-  await page.locator('input[name^="alias:"]').check();
-  await page.getByRole("button", { name: "下一步：预览与校验" }).click();
-  await page.getByRole("button", { name: "确认导入 1 条" }).click();
-  await expect(page.getByText("已导入 1 条需求")).toBeVisible();
+  try {
+    const page = await signIn(browser, "admin");
+    await page.goto("/import");
+    await waitForHydratedForm(
+      page.locator("form").filter({ has: page.locator('input[type="file"]') }),
+    );
+    await page.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("button", { name: "上传并识别字段" }).click();
+    await expect(page).toHaveURL(/\/import\/[0-9a-f-]+$/);
+    await waitForHydratedForm(
+      page
+        .locator("form")
+        .filter({ has: page.getByRole("button", { name: "下一步：预览与校验" }) }),
+    );
+    await page.locator('select[name^="val:team:"]').selectOption({ label: "支付中台" });
+    await page.locator('input[name^="alias:"]').check();
+    await page.getByRole("button", { name: "下一步：预览与校验" }).click();
+    await page.getByRole("button", { name: "确认导入 1 条" }).click();
+    await expect(page.getByText("已导入 1 条需求")).toBeVisible();
 
-  await page.goto("/admin/teams");
-  const teamCard = page
-    .locator("section")
-    .filter({ has: page.locator('input[name="name"][value="支付中台"]') });
-  await expect(teamCard.getByText(alias, { exact: true })).toBeVisible();
+    await page.goto("/admin/teams");
+    const teamCard = page
+      .locator("section")
+      .filter({ has: page.locator('input[name="name"][value="支付中台"]') });
+    await expect(teamCard.getByText(alias, { exact: true })).toBeVisible();
+  } finally {
+    // Withdraw the imported requirement and drop the alias, so later specs
+    // see 支付中台 with its seeded spellings only.
+    const page = await signIn(browser, "admin");
+    await page.goto(`/requirements?q=${encodeURIComponent(title)}`);
+    await page.getByRole("link", { name: title }).click();
+    await page.getByRole("button", { name: "撤回" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
+    await expect(page.getByText("已撤回").first()).toBeVisible();
+
+    await page.goto("/admin/teams");
+    const teamCard = page
+      .locator("section")
+      .filter({ has: page.locator('input[name="name"][value="支付中台"]') });
+    await teamCard.getByRole("button", { name: `删除团队别名 ${alias}` }).click();
+    await expect(teamCard.getByText(alias, { exact: true })).toHaveCount(0);
+  }
 });
