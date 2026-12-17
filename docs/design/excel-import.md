@@ -40,8 +40,8 @@ The file goes as multipart to `/api/import/upload`; it is not uploaded to Blob. 
 `createImportJob` checks the user's rights for the chosen team, then auto-maps the columns: the
 team's saved `mapping_template` first, then header synonyms (需求名称/邮件名称 → 标题, 期望上线时间 →
 期望交付日期, …). For the history format it also recognises 驺吾需求名称 as the title fallback,
-提出社区 as the team, AtomGit需求状态 as the source-status column, and 驺吾编号/RR单/用户issue as
-external refs.
+提出社区 as the team, 产品线 as the product line, AtomGit需求状态 as the source-status column,
+and 驺吾编号/RR单/用户issue as external refs.
 
 ### 2 · Field mapping
 
@@ -61,8 +61,12 @@ The user maps each column to a Curia field, or to 不导入. The rules:
 - every non-empty source status needs an explicit value mapping. A raw cell that happens to
   equal a Curia status key is not accepted without one.
 - admins see the unmapped team values and may create those teams in bulk. Teams are matched
-  case-insensitively; aliases and multi-value cells remain an admin decision, and no members or
-  liaisons are added automatically.
+  case-insensitively; multi-value cells remain an admin decision, and no members or liaisons are
+  added automatically.
+- a team's aliases (managed on the team page, and optionally saved from a team value mapping in
+  this wizard) participate in the same exact/folded-name matching. This is how spellings such as
+  `openjiuwen社区` reach the canonical team; case-only variants need no alias. Aliases are
+  validated against all team names and aliases so two teams cannot claim one spelling.
 - team matching tries an exact (case/width-insensitive) name first, then a unique match after
   folding spaces and punctuation. A value that matches several teams after folding is left for
   manual value mapping instead of being assigned to an arbitrary team. The same applies when
@@ -89,7 +93,8 @@ other with an older copy.
 | Required fields                      | `title` (at most 60 characters); `expectedDate` is optional                                                                      |
 | Defaults for blank cells             | value 3, impact 本团队, urgency 中, type 新功能                                                                                  |
 | Dates                                | `2027-02-28`, `2027/2/28`, `2027.2.28`, `2027年2月28日`, Excel serials, US `2/28/2027`; not `下季度`                             |
-| Team                                 | An alias the importer may import for                                                                                             |
+| Team                                 | A canonical team name or an admin-managed alias; ambiguous folded matches need manual mapping                                    |
+| Product line                         | Exact or uniquely folded product-line name, or a raw→id admin value mapping; empty means no product line                         |
 | Submitter                            | Matched to a user by name or login. If there is no match, the importer becomes the submitter and the text goes to `on_behalf_of` |
 | Source status                        | Every non-empty value must be mapped by an admin to an allowed target status; empty means `submitted`                            |
 | External refs                        | Every non-empty cell of an `externalRefs` column becomes `{ label, value, url }`, using the header and Excel hyperlink           |
@@ -114,6 +119,8 @@ when any duplicate is unresolved, or when no rows are valid. In one transaction 
   decisions, it records the raw status in the `import` event, and only rows landing in
   `submitted` notify liaisons ([ADR 0022](../adr/0022-historical-excel-import.md)). Normal
   imports remain unchanged;
+- writes the mapped product line on the requirement (empty when the sheet has no product-line
+  column);
 - writes an `import` history event (with the source status when present) and adds the submitter
   and the importer as watchers;
 - stores each row's external references on the requirement. Merged rows append their refs too;
@@ -130,8 +137,8 @@ when any duplicate is unresolved, or when no rows are valid. In one transaction 
 
 ## Template and export
 
-- **The template**, at `/api/import/template`, has dropdown validations on rows 2–500 and a
-  "说明" sheet explaining every field and its default.
+- **The template**, at `/api/import/template`, has dropdown validations on rows 2–500 (including
+  product lines) and a "说明" sheet explaining every field and its default.
 - **The list export**, at `/api/export`, applies the same URL filters as 需求列表 across all
   pages, up to 5000 rows.
 
@@ -143,4 +150,4 @@ when any duplicate is unresolved, or when no rows are valid. In one transaction 
   mapping, an inline date fix, a skip, a merge and a +1, and lands 7 rows for confirmation.
 - `test/sample-import.ts` also builds a small history-format workbook, covering title fallback,
   source-status mapping, external refs with hyperlinks, notification rules and the admin-only
-  status mapping.
+  status mapping, plus a workbook with a product-line column.
