@@ -85,11 +85,12 @@ unique punctuation-folded match) are not written, and stored mappings for such a
 ignored when the template is loaded. Manual mappings for genuinely ambiguous folded names stay.
 The current name/alias table therefore wins: saving an alias does not also bake its raw value
 into the template, and deleting or reassigning an alias changes how the next import routes that
-value. An alias change removes a stored mapping only when the raw value is spelled by the
-changed alias and, with the names/aliases as the next import will see them, resolves to exactly
-one team other than the stored one. A value that stays ambiguous (A_B and alias A-B both fold
-"A B") or resolves to nothing after its alias is deleted keeps its manual mapping — that choice
-is still what routes it.
+value. Adding an alias removes a stored mapping only when the alias is what made its value
+resolvable: the raw value is spelled by the alias, does not resolve to one team without it, and
+afterwards resolves to exactly one team other than the stored one. A value the real worksheet
+kept ambiguous (QA-Test and QA Test fold alike) may look unique against the table alone, so the
+comparison is against the table without the changed alias. Deleting an alias never removes a
+mapping: the value then resolves to nothing, and the manual choice is still what routes it.
 
 Coming back to change which column feeds which field clears every row's 合并两行 and +1 decision,
 because the new titles can match different rows or requirements. Skips and 仍然导入 stay, as do

@@ -412,25 +412,33 @@ export function teamValueMatchesAlias(raw: string, alias: string): boolean {
 }
 
 /**
- * The stored team mappings an alias change makes stale: raw values the
- * changed aliases are spelled like, and which the names/aliases afterwards
- * resolve to a team other than the stored one. A value that resolves to
- * nothing (its alias was deleted) or stays ambiguous (A_B and alias A-B both
- * fold "A B") needs its manual mapping as much as before, so it is kept.
- * `teamsAfter` is the table as the next import will see it.
+ * The stored team mappings an alias change makes stale. A mapping goes only
+ * when the change is what made its value resolvable: the raw value is spelled
+ * like a changed alias, does not resolve to one team without the changed
+ * aliases, and afterwards resolves to one team other than the stored one.
+ *
+ * Resolving a stored value alone cannot see the other spellings in the real
+ * worksheet, so a value the sheet keeps ambiguous (QA-Test and QA Test fold
+ * alike) may look unique against the table. A value that only resolves thanks
+ * to a changed alias, or that resolves without them, is therefore kept: the
+ * first was ambiguous for the sheet all along, the second never needed the
+ * alias. So are ones that stay ambiguous or resolve to nothing afterwards.
  */
 export function staleTeamMappings(
   stored: Record<string, string>,
+  teamsWithoutChanged: NamedOption[],
   teamsAfter: NamedOption[],
   changedAliases: string[],
 ): string[] {
-  const resolve = makeNameResolver(teamsAfter);
+  const resolveWithoutChanged = makeNameResolver(teamsWithoutChanged);
+  const resolveAfter = makeNameResolver(teamsAfter);
   return Object.entries(stored)
     .filter(
       ([raw, teamId]) =>
         changedAliases.some((alias) => teamValueMatchesAlias(raw, alias)) &&
-        resolve(raw).id !== null &&
-        resolve(raw).id !== teamId,
+        resolveWithoutChanged(raw).id === null &&
+        resolveAfter(raw).id !== null &&
+        resolveAfter(raw).id !== teamId,
     )
     .map(([raw]) => raw);
 }

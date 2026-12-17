@@ -154,6 +154,7 @@ async function teamOptions(tx: Executor): Promise<NamedOption[]> {
  */
 async function removeStaleAliasTeamMappings(
   tx: Executor,
+  teamsWithoutChanged: NamedOption[],
   teamsAfter: NamedOption[],
   aliases: string[],
 ) {
@@ -164,7 +165,7 @@ async function removeStaleAliasTeamMappings(
   for (const template of templates) {
     const team = template.values.team;
     if (!team) continue;
-    const stale = new Set(staleTeamMappings(team, teamsAfter, aliases));
+    const stale = new Set(staleTeamMappings(team, teamsWithoutChanged, teamsAfter, aliases));
     const kept = Object.fromEntries(Object.entries(team).filter(([raw]) => !stale.has(raw)));
     if (Object.keys(kept).length === Object.keys(team).length) continue;
     const next = { ...template.values };
@@ -213,10 +214,18 @@ export async function addTeamAliasesInTransaction(
         );
   // Cleanup follows the rows actually created: a rejected duplicate adds
   // nothing, so its error must leave the stored mappings untouched. The
-  // table now includes the new aliases, which is what the next import sees.
+  // table now includes the new aliases, which is what the next import sees;
+  // the table without them is the baseline the mappings were saved against.
+  const teamsAfter = await teamOptions(tx);
+  const created = new Set(inserted.map((row) => row.alias));
+  const teamsWithoutChanged = teamsAfter.map((team) => ({
+    ...team,
+    aliases: (team.aliases ?? []).filter((alias) => !created.has(alias)),
+  }));
   await removeStaleAliasTeamMappings(
     tx,
-    await teamOptions(tx),
+    teamsWithoutChanged,
+    teamsAfter,
     inserted.map((row) => row.alias),
   );
   return { created: inserted };
@@ -237,15 +246,11 @@ export async function removeTeamAlias(u: ServiceUser, aliasId: string) {
   assertAdmin(u);
   await db.transaction(async (tx) => {
     await lockTeamNames(tx);
-    const [alias] = await tx
-      .select({ alias: requestingTeamAlias.alias })
-      .from(requestingTeamAlias)
-      .where(eq(requestingTeamAlias.id, aliasId));
+    // Deleting an alias never makes a stored mapping stale: with the alias
+    // gone, a value it used to route either resolves to nothing (the manual
+    // mapping is then the only thing routing it) or already resolved without
+    // it. Only adding or reassigning an alias can outdate a manual choice.
     await tx.delete(requestingTeamAlias).where(eq(requestingTeamAlias.id, aliasId));
-    // Read the table after the delete: the mapping for a value this alias
-    // uniquely routed is stale once it is gone, while a value that is now
-    // ambiguous needs its manual mapping more than ever.
-    if (alias) await removeStaleAliasTeamMappings(tx, await teamOptions(tx), [alias.alias]);
   });
 }
 

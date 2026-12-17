@@ -405,6 +405,42 @@ describe("import flow", () => {
     expect(template.values.team).toEqual({ "A B": w.pay });
   });
 
+  test("an alias change keeps a mapping the sheet kept ambiguous", async () => {
+    // The worksheet holds both QA-Test and QA Test. They fold alike, so the
+    // sheet needs a manual mapping for QA Test even though only one team
+    // exists. Adding or removing another spelling of that team changes
+    // nothing for this import, so the manual mapping must survive.
+    await createRequestingTeam(w.admin, "QA-Test");
+    await db.insert(mappingTemplate).values({
+      teamId: w.pay,
+      headers: {},
+      values: { team: { "QA Test": w.pay } },
+      updatedById: w.admin.id,
+    });
+    const { sheet } = await parseWorkbook(
+      await buildHistoryWorkbook([
+        ["", "", "QA-Test", "E2E qa exact", "", "", ""],
+        ["", "", "QA Test", "E2E qa mapped", "", "", ""],
+      ]),
+    );
+    const runImport = async () => {
+      const id = await createImportJob(w.admin, { teamId: w.pay, fileName: "QA.xlsx", sheet });
+      const review = await getImportReview(w.admin, id);
+      expect(review.summary.error).toBe(0);
+      expect(review.validated[1].values.teamId).toBe(w.pay);
+    };
+
+    const alias = await addTeamAlias(w.admin, w.fe, "QA_Test");
+    await runImport();
+    await removeTeamAlias(w.admin, alias.id);
+    await runImport();
+    const [template] = await db
+      .select()
+      .from(mappingTemplate)
+      .where(eq(mappingTemplate.teamId, w.pay));
+    expect(template.values.team).toEqual({ "QA Test": w.pay });
+  });
+
   test("an unrelated alias change keeps ambiguous manual mappings", async () => {
     const [cpp] = await createRequestingTeam(w.admin, "C++");
     await db.insert(mappingTemplate).values({

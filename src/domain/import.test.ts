@@ -13,6 +13,7 @@ import {
   staleTeamMappings,
   type ImportContext,
   type ImportMappingInput,
+  type NamedOption,
 } from "./import";
 
 describe("autoMapColumns", () => {
@@ -544,42 +545,46 @@ describe("teamValueMatchesAlias", () => {
 });
 
 describe("staleTeamMappings", () => {
-  const teamsAfter = [
-    { id: "t-a", name: "A_B" },
-    { id: "t-b", name: "B", aliases: ["A-B", "A.B"] },
-  ];
+  const ab = { id: "t-a", name: "A_B" };
+  const b = (aliases: string[]) => ({ id: "t-b", name: "B", aliases });
+  const stale = (
+    stored: Record<string, string>,
+    teamsWithoutChanged: NamedOption[],
+    teamsAfter: NamedOption[],
+    changed: string[],
+  ) => staleTeamMappings(stored, teamsWithoutChanged, teamsAfter, changed);
 
-  test("keeps a value that stays ambiguous after the alias change", () => {
-    expect(staleTeamMappings({ "A B": "t-c" }, teamsAfter, ["A.B"])).toEqual([]);
-  });
-
-  test("flags a value the changed alias now routes to another team", () => {
-    expect(
-      staleTeamMappings(
-        { "Old Team": "t-stale" },
-        [{ id: "t-b", name: "B", aliases: ["Old-Team"] }],
-        ["Old-Team"],
-      ),
-    ).toEqual(["Old Team"]);
+  test("flags a value the new alias now routes to another team", () => {
+    expect(stale({ "Old Team": "t-stale" }, [b([])], [b(["Old-Team"])], ["Old-Team"])).toEqual([
+      "Old Team",
+    ]);
   });
 
   test("keeps a value that resolves to the team it already names", () => {
-    expect(
-      staleTeamMappings(
-        { "Old Team": "t-b" },
-        [{ id: "t-b", name: "B", aliases: ["Old-Team"] }],
-        ["Old-Team"],
-      ),
-    ).toEqual([]);
+    expect(stale({ "Old Team": "t-b" }, [b([])], [b(["Old-Team"])], ["Old-Team"])).toEqual([]);
   });
 
-  test("keeps a value that resolves to nothing once its alias is deleted", () => {
-    expect(
-      staleTeamMappings({ "Old-Team": "t-stale" }, [{ id: "t-b", name: "B" }], ["Old-Team"]),
-    ).toEqual([]);
+  test("keeps a value that stays ambiguous across the change", () => {
+    expect(stale({ "A B": "t-c" }, [ab, b(["A-B"])], [ab, b(["A-B", "A.B"])], ["A.B"])).toEqual([]);
+  });
+
+  test("keeps a value the sheet kept ambiguous, which the table alone cannot see", () => {
+    // QA-Test and QA Test fold alike; the worksheet held both, so QA Test
+    // needed a manual mapping. Another spelling of QA-Test changes nothing
+    // for that import, although the stored value alone looks unique.
+    const qa = (aliases: string[]) => [{ id: "t-qa", name: "QA-Test", aliases }];
+    expect(stale({ "QA Test": "t-other" }, qa([]), qa(["QA_Test"]), ["QA_Test"])).toEqual([]);
+  });
+
+  test("keeps a value that already resolved without the changed alias", () => {
+    expect(stale({ B: "t-stale" }, [ab, b([])], [ab, b(["Old-Team"])], ["Old-Team"])).toEqual([]);
+  });
+
+  test("keeps a value that resolves to nothing afterwards", () => {
+    expect(stale({ "Old-Team": "t-stale" }, [b([])], [b([])], ["Old-Team"])).toEqual([]);
   });
 
   test("leaves values the changed alias does not spell", () => {
-    expect(staleTeamMappings({ Other: "t-x" }, teamsAfter, ["A.B"])).toEqual([]);
+    expect(stale({ Other: "t-x" }, [ab, b(["A-B"])], [ab, b(["A-B", "A.B"])], ["A.B"])).toEqual([]);
   });
 });
