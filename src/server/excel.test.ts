@@ -45,4 +45,28 @@ describe("parseWorkbook", () => {
       "没有找到包含表头和数据的工作表",
     );
   });
+
+  test("a visible sheet named 说明 with requirement headers still imports", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("说明");
+    sheet.addRow(["需求标题", "提出团队"]);
+    sheet.addRow(["说明表需求", "支付中台"]);
+    const buffer = await workbook.xlsx.writeBuffer();
+    const parsed = await parseWorkbook(buffer as ArrayBuffer);
+    expect(parsed.sheet.name).toBe("说明");
+    expect(parsed.sheet.rows).toHaveLength(1);
+  });
+
+  test("a sheet named 选项 with the generated structure is skipped", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const options = workbook.addWorksheet("选项");
+    options.addRow(["团队", "产品线"]);
+    options.addRow(["支付中台", "计算产品线"]);
+    const archives = workbook.addWorksheet("Archives");
+    archives.addRow(["需求标题", "提出团队"]);
+    archives.addRow(["归档需求", "支付中台"]);
+    const buffer = await workbook.xlsx.writeBuffer();
+    const parsed = await parseWorkbook(buffer as ArrayBuffer);
+    expect(parsed.sheet.name).toBe("Archives");
+  });
 });

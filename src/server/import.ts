@@ -39,7 +39,7 @@ import {
 import { requirementCode, type ExternalRef } from "@/domain/model";
 import { suggestPriority } from "@/domain/priority";
 import { addTeamAliasesInTransaction, lockTeamNames } from "./admin";
-import { TEMPLATE_HELP_SHEET, TEMPLATE_OPTIONS_SHEET } from "./excel";
+import { isGeneratedTemplateHelperSheet } from "./excel";
 import { ServiceError, userIsAdmin, type ServiceUser } from "./actor";
 import { liaisonIds, notify } from "./notify";
 
@@ -120,13 +120,7 @@ export async function parseWorkbook(
   }
   const sheetNames = wb.worksheets.map((ws) => ws.name);
   for (const ws of wb.worksheets) {
-    if (
-      ws.state !== "visible" ||
-      ws.name === TEMPLATE_HELP_SHEET ||
-      ws.name === TEMPLATE_OPTIONS_SHEET
-    ) {
-      continue;
-    }
+    if (ws.state !== "visible") continue;
     const lines: RowInput[] = [];
     ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
       const cells: string[] = [];
@@ -142,6 +136,9 @@ export async function parseWorkbook(
     });
     if (lines.length < 2) continue;
     const [head, ...data] = lines;
+    // A sheet sharing a helper's name is skipped only with the generated
+    // structure, so third-party sheets named 说明 or 选项 still import.
+    if (isGeneratedTemplateHelperSheet(ws.name, head.cells)) continue;
     if (data.length > MAX_IMPORT_ROWS) {
       throw new ServiceError(`单次最多导入 ${MAX_IMPORT_ROWS} 行，当前 ${data.length} 行`);
     }

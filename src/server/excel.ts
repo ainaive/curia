@@ -14,6 +14,16 @@ import type { ListRow } from "./queries";
 export const TEMPLATE_HELP_SHEET = "说明";
 export const TEMPLATE_OPTIONS_SHEET = "选项";
 
+/**
+ * A sheet that shares a helper sheet's name is ours only when its header row
+ * matches the generated structure; a team's own 说明 sheet still imports.
+ */
+export function isGeneratedTemplateHelperSheet(name: string, header: string[]): boolean {
+  if (name === TEMPLATE_OPTIONS_SHEET) return header[0] === "团队" && header[1] === "产品线";
+  if (name === TEMPLATE_HELP_SHEET) return header[0] === "字段" && header[1] === "说明";
+  return false;
+}
+
 const HEADER_FILL: ExcelJS.Fill = {
   type: "pattern",
   pattern: "solid",
