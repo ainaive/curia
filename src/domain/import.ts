@@ -139,7 +139,10 @@ type TeamResolution = {
   reason: "mapped" | "exact" | "fuzzy" | "missing" | "ambiguous";
 };
 
-function makeTeamResolver(teams: { id: string; name: string }[]) {
+function makeTeamResolver(
+  teams: { id: string; name: string }[],
+  sourceNames: Iterable<string> = [],
+) {
   const ids = new Set(teams.map((t) => t.id));
   const exact = new Map<string, string[]>();
   const fuzzy = new Map<string, string[]>();
@@ -152,6 +155,18 @@ function makeTeamResolver(teams: { id: string; name: string }[]) {
     add(exact, teamExactKey(t.name), t.id);
     add(fuzzy, key(t.name), t.id);
   }
+  // If two different source names fold to one key (C++ and C# both become
+  // "c"), a single remaining team is not evidence that either belongs to it.
+  const sourceKeys = new Map<string, Set<string>>();
+  for (const raw of sourceNames) {
+    const name = raw.trim();
+    if (!name) continue;
+    const folded = key(name);
+    const keys = sourceKeys.get(folded) ?? new Set<string>();
+    keys.add(teamExactKey(name));
+    sourceKeys.set(folded, keys);
+  }
+  const fuzzyIsAmbiguous = (raw: string) => (sourceKeys.get(key(raw))?.size ?? 0) > 1;
   const byName = (raw: string): TeamResolution => {
     const exactIds = exact.get(teamExactKey(raw));
     if (exactIds) {
@@ -159,6 +174,7 @@ function makeTeamResolver(teams: { id: string; name: string }[]) {
         ? { id: exactIds[0], reason: "exact" }
         : { id: null, reason: "ambiguous" };
     }
+    if (fuzzyIsAmbiguous(raw)) return { id: null, reason: "ambiguous" };
     const fuzzyIds = fuzzy.get(key(raw));
     if (fuzzyIds) {
       return fuzzyIds.length === 1
@@ -373,7 +389,10 @@ export function validateRows(
   ctx: ImportContext,
   headers: string[] = [],
 ): ValidatedRow[] {
-  const resolveTeam = makeTeamResolver(ctx.teams);
+  const sourceTeamNames = rows
+    .map((row) => cell(row, mapping, "team"))
+    .filter((name): name is string => Boolean(name));
+  const resolveTeam = makeTeamResolver(ctx.teams, sourceTeamNames);
 
   const validated = rows.map((row): ValidatedRow => {
     const errors: ValidatedRow["errors"] = [];
@@ -392,7 +411,7 @@ export function validateRows(
         err(
           "team",
           resolved.reason === "ambiguous"
-            ? `团队「${teamRaw}」匹配到多个团队，请做值映射`
+            ? `团队「${teamRaw}」无法唯一匹配，请做值映射`
             : `团队「${teamRaw}」无法识别`,
         );
       }
@@ -546,7 +565,10 @@ export function unrecognisedValues(
   ctx: Pick<ImportContext, "teams">,
 ): Partial<Record<ValueMappingField, string[]>> {
   const out: Partial<Record<ValueMappingField, string[]>> = {};
-  const resolveTeam = makeTeamResolver(ctx.teams);
+  const sourceTeamNames = rows
+    .map((row) => cell({ ...row, overrides: undefined }, mapping, "team"))
+    .filter((name): name is string => Boolean(name));
+  const resolveTeam = makeTeamResolver(ctx.teams, sourceTeamNames);
   const fields = ["team", "impact", "urgency", "type", "value", "status"] as const;
   for (const field of fields) {
     const values = new Set<string>();

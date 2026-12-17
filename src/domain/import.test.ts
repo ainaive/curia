@@ -392,7 +392,7 @@ describe("validateRows", () => {
     const rows = [{ rowNumber: 2, cells: ["一个新需求", "Open-Harmony"] }];
     const mapping: ImportMappingInput = { columns: { 0: "title", 1: "team" }, values: {} };
     const v = validateRows(rows, mapping, teamCtx);
-    expect(v[0].errors[0].message).toContain("多个团队");
+    expect(v[0].errors[0].message).toContain("无法唯一匹配");
     expect(unrecognisedValues(rows, mapping, teamCtx)).toEqual({ team: ["Open-Harmony"] });
     const mapped = validateRows(
       rows,
@@ -400,6 +400,31 @@ describe("validateRows", () => {
       teamCtx,
     );
     expect(mapped[0].values.teamId).toBe("t-space");
+  });
+
+  test("a collapsed pair stays unresolved when only one of them was created", () => {
+    const teams = [{ id: "t-plus", name: "C++" }];
+    const teamCtx: ImportContext = {
+      ...ctx,
+      teams,
+      allowedTeamIds: new Set(["t-plus"]),
+    };
+    const rows = [
+      { rowNumber: 2, cells: ["一个新需求", "C++"] },
+      { rowNumber: 3, cells: ["另一个新需求", "C#"] },
+    ];
+    const mapping: ImportMappingInput = { columns: { 0: "title", 1: "team" }, values: {} };
+    const v = validateRows(rows, mapping, teamCtx);
+    expect(v[0].values.teamId).toBe("t-plus");
+    expect(v[1].values.teamId).toBeNull();
+    expect(v[1].errors[0].message).toContain("无法唯一匹配");
+    expect(unrecognisedValues(rows, mapping, teamCtx)).toEqual({ team: ["C#"] });
+    const mapped = validateRows(
+      rows,
+      { ...mapping, values: { team: { "C#": "t-plus" } } },
+      teamCtx,
+    );
+    expect(mapped[1].values.teamId).toBe("t-plus");
   });
 });
 
