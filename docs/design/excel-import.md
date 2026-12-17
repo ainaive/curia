@@ -32,8 +32,9 @@ stateDiagram-v2
 The file goes as multipart to `/api/import/upload`; it is not uploaded to Blob. Limits:
 
 - **Size:** 4 MB, which stays inside Vercel's 4.5 MB body limit.
-- **Shape:** the first sheet that has a header row and at least one data row is used, up to 30
-  columns and 1000 rows.
+- **Shape:** the first visible sheet that has a header row and at least one data row is used, up
+  to 30 columns and 1000 rows. Hidden worksheets and the generated 说明/选项 helper sheets are
+  skipped.
 - **Format:** dates are converted to ISO, Excel hyperlinks are kept with their cell values, and a
   file that isn't `.xlsx` is rejected with a readable error.
 
@@ -76,11 +77,13 @@ The user maps each column to a Curia field, or to 不导入. The rules:
   can still match it.
 
 The 保存为本团队映射模板 checkbox (on by default) upserts the team's template, keyed by header
-text so that reordered columns still match. Team value mappings that a current team name or
-alias resolves are not written to the template, and a stored mapping for such a value is ignored
-when the template is loaded. The current name/alias table therefore wins: saving an alias does
-not also bake its raw value into the template, and deleting or reassigning an alias changes how
-the next import routes that value.
+text so that reordered columns still match. Template filtering calls the same resolver as row
+validation: team value mappings that a current team name or alias resolves (exactly or by a
+unique punctuation-folded match) are not written, and stored mappings for such a value are
+ignored when the template is loaded. Manual mappings for genuinely ambiguous folded names stay.
+The current name/alias table therefore wins: saving an alias does not also bake its raw value
+into the template, and deleting or reassigning an alias changes how the next import routes that
+value.
 
 Coming back to change which column feeds which field clears every row's 合并两行 and +1 decision,
 because the new titles can match different rows or requirements. Skips and 仍然导入 stay, as do
