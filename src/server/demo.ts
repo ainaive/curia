@@ -17,10 +17,13 @@ import {
   plusOne,
   release,
   requestingTeam,
+  requestingTeamAlias,
   requirement,
   teamMember,
   user,
 } from "@/db/schema";
+import { teamExactKey } from "@/domain/import";
+import { lockTeamNames } from "./admin";
 import { deleteBlobs } from "@/storage/blob";
 import { actorFor, ServiceError, userIsAdmin, type ServiceUser } from "./actor";
 import {
@@ -86,6 +89,21 @@ export async function seedDemoData(admin: ServiceUser): Promise<{ requirements: 
 
   const people = Object.keys(DEMO_PEOPLE) as DemoPersonKey[];
   await db.transaction(async (tx) => {
+    // Demo team names share the team/alias namespace: an admin may have
+    // registered one as an alias, which would make that spelling ambiguous
+    // on import. Check under the same lock the name mutations use.
+    await lockTeamNames(tx);
+    const names = Object.values(DEMO_TEAMS);
+    // One connection per transaction: read one after the other.
+    const teams = await tx.select({ name: requestingTeam.name }).from(requestingTeam);
+    const aliases = await tx.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias);
+    const taken = new Set([
+      ...teams.map((t) => teamExactKey(t.name)),
+      ...aliases.map((a) => teamExactKey(a.alias)),
+    ]);
+    if (names.some((name) => taken.has(teamExactKey(name)))) {
+      throw new ServiceError("演示团队名称已被团队或别名占用，请先重命名后再生成");
+    }
     await tx.insert(requestingTeam).values(
       (Object.entries(DEMO_TEAMS) as [DemoTeamKey, string][]).map(([key, name]) => ({
         id: teamId(key),
