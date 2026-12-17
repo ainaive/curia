@@ -6,13 +6,15 @@ import { Button } from "@/components/ui/button";
 import { commentAction, type FormState } from "../actions";
 
 export function CommentBox({ id }: { id: string }) {
-  const { state, pending, onSubmit } = useFormAction<FormState>(commentAction, { ok: true });
+  const { state, pending, onSubmit, formAction } = useFormAction<FormState>(commentAction, {
+    ok: true,
+  });
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (state.ok) formRef.current?.reset();
   }, [state]);
   return (
-    <form ref={formRef} onSubmit={onSubmit} className="flex flex-col gap-2">
+    <form ref={formRef} action={formAction} onSubmit={onSubmit} className="flex flex-col gap-2">
       <input type="hidden" name="id" value={id} />
       <label htmlFor="comment-body" className="sr-only">
         发表评论

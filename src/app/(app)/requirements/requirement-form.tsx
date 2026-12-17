@@ -159,7 +159,7 @@ export function RequirementForm({
   /** Teams the user is a liaison for: submitting for them counts as confirming. */
   liaisonTeamIds?: string[];
 }) {
-  const { state, pending, onSubmit } = useFormAction<FormState>(saveRequirement, {
+  const { state, pending, onSubmit, formAction } = useFormAction<FormState>(saveRequirement, {
     ok: true,
   });
   const [v, setV] = useState(initial);
@@ -195,7 +195,12 @@ export function RequirementForm({
   const skipsConfirmation = privileged || liaisonTeamIds.includes(v.teamId);
 
   return (
-    <form onSubmit={onSubmit} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]" noValidate>
+    <form
+      action={formAction}
+      onSubmit={onSubmit}
+      className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]"
+      noValidate
+    >
       {v.id && <input type="hidden" name="id" value={v.id} />}
       {v.code && <input type="hidden" name="code" value={v.code} />}
 

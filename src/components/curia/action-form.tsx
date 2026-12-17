@@ -24,14 +24,22 @@ export function ActionForm({
   className?: string;
   resetOnSuccess?: boolean;
 }) {
-  const { state, pending, onSubmit } = useFormAction<ActionResult>(action, { ok: true });
+  const { state, pending, onSubmit, formAction } = useFormAction<ActionResult>(action, {
+    ok: true,
+  });
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (state.ok && state.message) toast.success(state.message);
     if (state.ok && resetOnSuccess) ref.current?.reset();
   }, [state, resetOnSuccess]);
   return (
-    <form ref={ref} onSubmit={onSubmit} className={className} aria-busy={pending}>
+    <form
+      ref={ref}
+      action={formAction}
+      onSubmit={onSubmit}
+      className={className}
+      aria-busy={pending}
+    >
       {children}
       {!state.ok && state.message && (
         <p role="alert" className="basis-full text-sm text-destructive">

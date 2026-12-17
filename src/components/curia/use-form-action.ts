@@ -12,7 +12,10 @@ import { startTransition, useActionState, type FormEvent } from "react";
  * opts out of that reset: fields keep their values on failure, and the caller
  * clears them after success if it wants to.
  *
- * Pass `onSubmit` to the form and use `state`/`pending` for errors and busy UI.
+ * Keep both bindings on the form: `action={formAction}` is the server-action
+ * fallback for submissions before hydration (and with JavaScript disabled),
+ * while `onSubmit` takes over once React is running. Use `state`/`pending` for
+ * errors and busy UI.
  */
 export function useFormAction<State>(
   action: (prev: Awaited<State>, form: FormData) => State | Promise<State>,
@@ -27,8 +30,12 @@ export function useFormAction<State>(
     // which the native `action` path includes automatically.
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const formData = new FormData(form, submitter);
-    startTransition(() => dispatch(formData));
+    // Defer the transition until React's own form-action listener has seen the
+    // prevented submit. If a transition lane were active at that point, the
+    // listener would still request the automatic form reset and wipe the
+    // fields even though this handler runs the action itself.
+    queueMicrotask(() => startTransition(() => dispatch(formData)));
   }
 
-  return { state, pending, onSubmit };
+  return { state, pending, onSubmit, formAction: dispatch };
 }

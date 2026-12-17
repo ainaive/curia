@@ -41,7 +41,9 @@ const inputCls =
   "h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function useTransitionForm(onDone?: () => void) {
-  const { state, pending, onSubmit } = useFormAction<FormState>(runTransition, { ok: true });
+  const { state, pending, onSubmit, formAction } = useFormAction<FormState>(runTransition, {
+    ok: true,
+  });
   useEffect(() => {
     if (state.ok && state.message) {
       toast.success(state.message);
@@ -49,7 +51,7 @@ function useTransitionForm(onDone?: () => void) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
-  return { state, pending, onSubmit };
+  return { state, pending, onSubmit, formAction };
 }
 
 function ErrorLine({ state }: { state: FormState }) {
@@ -72,9 +74,9 @@ function QuickAction({
   label: string;
   variant?: "default" | "outline";
 }) {
-  const { state, pending, onSubmit } = useTransitionForm();
+  const { state, pending, onSubmit, formAction } = useTransitionForm();
   return (
-    <form onSubmit={onSubmit} className="contents">
+    <form action={formAction} onSubmit={onSubmit} className="contents">
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="kind" value={kind} />
       <Button type="submit" variant={variant} disabled={pending} className="h-10">
@@ -106,7 +108,7 @@ function DialogAction({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const { state, pending, onSubmit } = useTransitionForm(() => setOpen(false));
+  const { state, pending, onSubmit, formAction } = useTransitionForm(() => setOpen(false));
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -115,7 +117,7 @@ function DialogAction({
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
-        <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <form action={formAction} onSubmit={onSubmit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             {description && <DialogDescription>{description}</DialogDescription>}
