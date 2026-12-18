@@ -143,11 +143,11 @@ describe("autoMapColumns", () => {
   });
 
   test("person details and developer contacts never name the submitter", () => {
-    // A department is not a person: with no other candidate the importer
-    // stays the submitter rather than adopting a department name.
+    // A department is not a person, so it is never the submitter. It is the
+    // community when no other community column is present.
     expect(autoMapColumns(["需求标题", "提交人部门", "提出社区"])).toEqual({
       0: "title",
-      2: "team",
+      1: "team",
     });
     // Contact details about the submitter do not outrank a responsible person.
     expect(autoMapColumns(["需求标题", "负责人", "提交人邮箱", "提出社区"])).toEqual({
@@ -161,6 +161,37 @@ describe("autoMapColumns", () => {
       2: "submitter",
       3: "team",
     });
+  });
+
+  test("every previously supported submitter header still names the submitter", () => {
+    // Checked with a community contact also present, so a lost alias would
+    // show up as the contact being chosen instead. The title column is there
+    // because a real sheet always has one.
+    for (const header of [
+      "Submitter",
+      "需求提交人",
+      "提交人（AtomGit 用户名）",
+      "提交人",
+      "提出人",
+    ]) {
+      expect(autoMapColumns(["需求标题", header, "社区负责人"])).toEqual({
+        0: "title",
+        1: "submitter",
+      });
+      expect(autoMapColumns(["需求标题", "社区负责人", header])).toEqual({
+        0: "title",
+        2: "submitter",
+      });
+    }
+  });
+
+  test("a legacy department or team column is the community, not the submitter", () => {
+    // Older sheets record the community as the submitter's department or
+    // team. Alone, that column is the community; rows must not silently fall
+    // back to the community chosen on upload.
+    for (const header of ["提交人部门", "提交人团队"]) {
+      expect(autoMapColumns(["需求标题", header])).toEqual({ 0: "title", 1: "team" });
+    }
   });
 
   test("legacy community headers still match alongside contacts and other community fields", () => {

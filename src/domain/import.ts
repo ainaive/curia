@@ -117,29 +117,46 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
  * Details about a person (department, email, phone) never name them, and a
  * contact is only a fallback for the submitter, never a preference over one.
  */
-const SUBMITTER_RANKS: readonly { pattern: RegExp; exclude?: RegExp }[] = [
-  // An explicit submitter column, possibly annotated: 提交人, 提交人（姓名）,
-  // 提交人（姓名/部门）. A column that is only a detail about the submitter,
+// Each rank is matched exactly, then by substring, like every other field, so
+// every previously supported header keeps working (需求提交人, Submitter,
+// 提交人（AtomGit 用户名）). A lower rank is consulted only when no higher
+// one matched, which is what keeps a contact from beating a real submitter.
+const SUBMITTER_RANKS: readonly { aliases: string[]; exclude?: RegExp }[] = [
+  // An explicit submitter column. A column that only describes the submitter,
   // such as 提交人部门 or 提交人邮箱, is not the person and is excluded.
-  // Headers are matched after punctuation is stripped, so 提交人（姓名/部门）
-  // arrives as 提交人姓名部门: the name first, then whatever else it says.
   {
-    pattern: /^(?:提交人|提出人)(?:姓名.*)?$/,
-    exclude: /^(?:提交人|提出人)(?:部门|邮箱|电话|手机|账号|单位)/,
+    aliases: ["提交人", "提出人", "submitter"],
+    exclude: /^(?:提交人|提出人)(?:部门|团队|邮箱|电话|手机|账号|单位)/,
   },
-  // A person who is responsible for the requirement.
-  { pattern: /^负责人$/ },
-  // A community contact, when the sheet has nobody more explicit.
-  { pattern: /^(?:社区)?(?:负责人|联系人)(?:姓名)?$/, exclude: /^开发团队/ },
+  // A person responsible for the requirement. 开发团队负责人 is a developer's
+  // contact, not the requester's.
+  { aliases: ["负责人"], exclude: /^开发团队/ },
+  // A community contact, when the sheet has nobody more explicit. Contact
+  // details (电话, 邮箱, 地址) describe how to reach a person, not who they are.
+  {
+    aliases: ["联系人", "社区负责人", "社区联系人"],
+    exclude: /^开发团队|电话|邮箱|手机|地址|微信/,
+  },
 ];
 
 /** The column that names the submitter, or -1. Saved mappings come first and are not considered here. */
 function submitterColumn(headers: string[], unmapped: (index: number) => boolean): number {
-  for (const { pattern, exclude } of SUBMITTER_RANKS) {
-    const index = headers.findIndex(
-      (h, i) => unmapped(i) && pattern.test(h) && !(exclude && exclude.test(h)),
-    );
-    if (index !== -1) return index;
+  // Headers arrive already normalised (lower-cased, punctuation stripped).
+  const matches = (alias: string, header: string, exact: boolean) =>
+    exact ? key(alias) === header : header.includes(key(alias));
+  for (const { aliases, exclude } of SUBMITTER_RANKS) {
+    // Within a rank an exact header wins over one that merely contains the
+    // alias. Ranks are consulted in order, so the rank decides precedence
+    // and the sheet's column order never does.
+    for (const exact of [true, false]) {
+      const index = headers.findIndex(
+        (h, i) =>
+          unmapped(i) &&
+          !(exclude && exclude.test(h)) &&
+          aliases.some((alias) => matches(alias, h, exact)),
+      );
+      if (index !== -1) return index;
+    }
   }
   return -1;
 }
@@ -285,9 +302,14 @@ export function autoMapColumns(
         // Even a specific community alias can appear in a person column
         // such as 提出社区联系人.
         if (field === "team" && /负责人|联系人/.test(k)) continue;
+        // Legacy sheets name the community by the submitter's department or
+        // team (提交人部门, 提交人团队). That is a community column, not a
+        // person, so it must not be skipped along with person columns.
+        const legacyCommunityColumn =
+          field === "team" && pass === "exact" && /^(?:提交人|提出人)(?:部门|团队)$/.test(k);
         const hit = HEADER_SYNONYMS[field].some((alias) =>
           pass === "exact"
-            ? key(alias) === k
+            ? key(alias) === k || legacyCommunityColumn
             : !EXACT_ONLY_HEADERS.has(alias) && k.includes(key(alias)),
         );
         if (hit) {
