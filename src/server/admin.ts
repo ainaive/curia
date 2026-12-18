@@ -167,8 +167,17 @@ export async function renameCommunity(u: ServiceUser, id: string, communityName:
     if (existing.some((t) => t.id !== id && communityExactKey(t.name) === communityExactKey(n))) {
       throw new ServiceError(`社区「${n}」已存在`);
     }
-    const aliases = await tx.select({ alias: communityAlias.alias }).from(communityAlias);
-    if (aliases.some((a) => communityExactKey(a.alias) === communityExactKey(n))) {
+    // The community's own aliases move with it, so a new name that only
+    // differs in case from one of them (HiSPARK vs the alias Hispark) is not
+    // a conflict with another community.
+    const aliases = await tx
+      .select({ communityId: communityAlias.communityId, alias: communityAlias.alias })
+      .from(communityAlias);
+    if (
+      aliases.some(
+        (a) => a.communityId !== id && communityExactKey(a.alias) === communityExactKey(n),
+      )
+    ) {
       throw new ServiceError(`名称「${n}」已是社区别名`);
     }
     await unique(

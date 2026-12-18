@@ -67,6 +67,18 @@ describe("team aliases", () => {
     await removeCommunityAlias(w.admin, alias.id);
     await addCommunityAlias(w.admin, w.fe, "支付组");
   });
+
+  test("a community may take a name that differs only in case from its own alias", async () => {
+    // Seeded communities carry case-variant aliases (Hispark for HiSpark), so
+    // renaming to that spelling must not be refused as a conflict.
+    await addCommunityAlias(w.admin, w.pay, "Hispark");
+    await renameCommunity(w.admin, w.pay, "HiSPARK");
+    const [row] = await db.select().from(community).where(eq(community.id, w.pay));
+    expect(row.name).toBe("HiSPARK");
+    // Another community's alias is still a conflict.
+    await addCommunityAlias(w.admin, w.fe, "OtherAlias");
+    await expect(renameCommunity(w.admin, w.pay, "OTHERALIAS")).rejects.toThrow("社区别名");
+  });
 });
 
 describe("community product lines", () => {
