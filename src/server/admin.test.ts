@@ -49,6 +49,18 @@ describe("communities", () => {
     expect(result.created).toEqual(["CANN", "OpenHarmony"]);
     expect(await createCommunities(w.admin, ["cann", "openharmony"])).toEqual({ created: [] });
   });
+
+  test("batch creation skips an existing community whose key matches its own alias", async () => {
+    // A community comes to share a key with its own alias by being renamed
+    // to a case variant of it. Re-submitting it from the import wizard must
+    // then skip it, not fail the batch over an alias that belongs to it, and
+    // the genuinely new communities must still be created.
+    const [existing] = await createCommunity(w.admin, "Hi-Spark", w.line);
+    await addCommunityAlias(w.admin, existing.id, "HiSpark");
+    await renameCommunity(w.admin, existing.id, "HISPARK");
+    const result = await createCommunities(w.admin, ["hispark", "CANN"]);
+    expect(result.created).toEqual(["CANN"]);
+  });
 });
 
 describe("team aliases", () => {

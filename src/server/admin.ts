@@ -104,12 +104,14 @@ export async function createCommunities(u: ServiceUser, teamNames: string[]) {
     const existingKeys = new Set(existing.map((t) => communityExactKey(t.name)));
     const aliases = await tx.select({ alias: communityAlias.alias }).from(communityAlias);
     const aliasKeys = new Set(aliases.map((a) => communityExactKey(a.alias)));
-    for (const [key, communityName] of unique) {
+    // Communities that already exist are skipped, so they are not checked
+    // against the aliases either: a community may legitimately share a key
+    // with its own alias, and re-submitting it must not fail the whole batch.
+    const toCreate = [...unique.entries()].filter(([key]) => !existingKeys.has(key));
+    for (const [key, communityName] of toCreate) {
       if (aliasKeys.has(key)) throw new ServiceError(`名称「${communityName}」已是社区别名`);
     }
-    const toCreate = [...unique.entries()]
-      .filter(([key]) => !existingKeys.has(key))
-      .map(([, communityName]) => communityName);
+    const names = toCreate.map(([, communityName]) => communityName);
     if (toCreate.length === 0) return { created: [] as string[] };
     // The wizard creates communities without asking for a product line; they
     // start under a fallback line an admin can move them from later.
@@ -129,7 +131,7 @@ export async function createCommunities(u: ServiceUser, teamNames: string[]) {
       )[0].id;
     const inserted = await tx
       .insert(community)
-      .values(toCreate.map((communityName) => ({ name: communityName, productLineId })))
+      .values(names.map((communityName) => ({ name: communityName, productLineId })))
       .onConflictDoNothing()
       .returning({ name: community.name });
     return { created: inserted.map((t) => t.name) };
