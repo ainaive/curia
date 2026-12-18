@@ -63,6 +63,9 @@ const IMPORT_TARGET_STATUS_SET = new Set<string>(IMPORT_TARGET_STATUSES);
 /** One Excel column may feed several of these fields. */
 const MULTI_COLUMN_FIELDS = new Set<ImportField>(["externalRefs"]);
 
+/** Header aliases that must match a whole header, never a substring of one. */
+const EXACT_ONLY_HEADERS = new Set(["社区", "团队", "部门"]);
+
 export const REQUIRED_FIELDS: readonly ImportField[] = ["title"];
 
 /** Header aliases, matched after removing spaces/punctuation and lower-casing. */
@@ -70,6 +73,9 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
   title: ["需求标题", "需求名称", "邮件名称", "标题", "名称", "需求", "title", "summary"],
   titleFallback: ["驺吾需求名称", "备用标题", "标题备用"],
   description: ["需求描述", "详细说明", "描述", "说明", "详情", "背景", "description"],
+  // Bare 社区 / 团队 / 部门 match only a header that is exactly that, so a
+  // contact column such as 社区负责人 is not read as the community column.
+  // EXACT_ONLY_HEADERS lists the ones excluded from the "contains" pass.
   team: [
     "提出社区",
     "社区",
@@ -95,10 +101,19 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
   impact: ["影响范围", "影响面", "影响", "impact"],
   urgency: ["紧急程度", "紧急度", "紧急", "优先级", "urgency"],
   type: ["需求类型", "类型", "type"],
-  submitter: ["提交人", "负责人", "提出人", "联系人", "社区负责人", "社区联系人", "submitter"],
+  submitter: ["提交人", "负责人", "提出人", "submitter"],
   status: ["AtomGit需求状态", "需求状态", "状态"],
   externalRefs: ["驺吾编号", "RR单", "用户issue", "外部引用", "外部编号", "关联单号"],
 };
+
+/**
+ * Headers that name a community contact. They are only a fallback for the
+ * submitter when the sheet has no explicit 提交人 column: a contact is not
+ * necessarily the person who raised the requirement, and a header such as
+ * 社区负责人 contains 社区, so matching it as a field on its own would read
+ * the contact's name as a community.
+ */
+const SUBMITTER_FALLBACK_HEADERS = ["联系人", "社区负责人", "社区联系人"];
 
 /** Raw cell text → normalised value, for the fields with a fixed vocabulary. */
 const VALUE_SYNONYMS = {
@@ -239,7 +254,9 @@ export function autoMapColumns(
       for (const field of IMPORT_FIELDS) {
         if (!MULTI_COLUMN_FIELDS.has(field) && used.has(field)) continue;
         const hit = HEADER_SYNONYMS[field].some((alias) =>
-          pass === "exact" ? key(alias) === k : k.includes(key(alias)),
+          pass === "exact"
+            ? key(alias) === k
+            : !EXACT_ONLY_HEADERS.has(alias) && k.includes(key(alias)),
         );
         if (hit) {
           out[i] = field;
@@ -259,6 +276,14 @@ export function autoMapColumns(
         used.add("title");
       }
     }
+  }
+  // A contact column stands in for the submitter only when the sheet has no
+  // explicit 提交人 column, so the real one always wins regardless of order.
+  if (!used.has("submitter")) {
+    const contact = headers.findIndex((h) =>
+      SUBMITTER_FALLBACK_HEADERS.some((alias) => key(alias) === key(h)),
+    );
+    if (contact !== -1) out[contact] = "submitter";
   }
   return out;
 }

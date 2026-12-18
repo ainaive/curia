@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import ExcelJS from "exceljs";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -757,6 +758,46 @@ describe("import flow", () => {
       .where(eq(community_table.id, row.communityId));
     expect(community.productLineId).toBe(w.line);
     expect(community.productLineId).not.toBe(other.id);
+  });
+
+  test("an explicit 提交人 column wins over a contact column before it", async () => {
+    // Four columns in the order a real sheet uses: the community contact
+    // comes first, but 李四 is the person who raised the requirement.
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("需求表");
+    sheet.addRow(["需求标题", "社区负责人", "提交人", "提出社区"]);
+    sheet.addRow(["联系人列在前的需求", "王磊", "陈静", "支付中台"]);
+    const { sheet: parsed } = await parseWorkbook(
+      (await workbook.xlsx.writeBuffer()) as ArrayBuffer,
+    );
+    const id = await createImportJob(w.admin, {
+      communityId: w.pay,
+      fileName: "联系人.xlsx",
+      sheet: parsed,
+    });
+    const review = await getImportReview(w.admin, id);
+    expect(review.validated[0].values.submitterId).toBe("lia");
+    expect(review.summary.error).toBe(0);
+  });
+
+  test("a contact column is not read as a community", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("需求表");
+    sheet.addRow(["需求标题", "提交人", "社区负责人"]);
+    sheet.addRow(["联系人列在后的需求", "陈静", "王磊"]);
+    const { sheet: parsed } = await parseWorkbook(
+      (await workbook.xlsx.writeBuffer()) as ArrayBuffer,
+    );
+    const id = await createImportJob(w.admin, {
+      communityId: w.pay,
+      fileName: "联系人.xlsx",
+      sheet: parsed,
+    });
+    const review = await getImportReview(w.admin, id);
+    // The community is the one chosen on upload; the contact's name was not
+    // mistaken for one.
+    expect(review.validated[0].values.communityId).toBe(w.pay);
+    expect(review.validated[0].errors).toEqual([]);
   });
 
   test("plus-one comments keep reference links", async () => {

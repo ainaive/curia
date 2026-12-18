@@ -96,6 +96,28 @@ describe("autoMapColumns", () => {
     expect(mapped[0]).toBe("title");
     expect(mapped[1]).not.toBe("title");
   });
+
+  test("an explicit 提交人 column wins over a contact column regardless of order", () => {
+    // The contact column comes first, but the real submitter column is the
+    // one that names the person who raised the requirement.
+    const contactFirst = autoMapColumns(["需求标题", "社区负责人", "提交人", "提出社区"]);
+    expect(contactFirst[1]).toBeUndefined();
+    expect(contactFirst[2]).toBe("submitter");
+  });
+
+  test("a contact column is never read as a community", () => {
+    // 社区负责人 contains 社区; with the submitter taken it must not fall
+    // through to the community field and turn the contact into a community.
+    const mapped = autoMapColumns(["需求标题", "提交人", "社区负责人"]);
+    expect(mapped[1]).toBe("submitter");
+    expect(mapped[2]).toBeUndefined();
+    expect(Object.values(mapped)).not.toContain("team");
+  });
+
+  test("a contact column stands in for the submitter when there is no 提交人", () => {
+    expect(autoMapColumns(["需求标题", "社区联系人", "提出社区"])[1]).toBe("submitter");
+    expect(autoMapColumns(["需求标题", "社区负责人", "提出社区"])[1]).toBe("submitter");
+  });
 });
 
 describe("parseDate", () => {
