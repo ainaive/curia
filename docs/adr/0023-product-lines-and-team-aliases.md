@@ -1,6 +1,6 @@
 # 0023. Product lines are requirement-level master data; team spellings are explicit aliases
 
-- Status: Accepted
+- Status: Accepted; partly superseded by [0024](0024-communities-belong-to-product-lines.md), which makes the product line a property of the community and renames the team to community
 - Date: 2026-12-17
 - Source: the commits that add product lines and team aliases
 

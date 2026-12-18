@@ -29,3 +29,4 @@ backfilled from the commits that made each decision, and are dated by those comm
 | [0021](0021-in-app-manual.md)                         | The Chinese manual lives in the repo and is served in the app                        | Accepted |
 | [0022](0022-historical-excel-import.md)               | Historical Excel imports may set the initial status                                  | Accepted |
 | [0023](0023-product-lines-and-team-aliases.md)        | Product lines are requirement-level master data; team spellings are explicit aliases | Accepted |
+| [0024](0024-communities-belong-to-product-lines.md)   | Communities belong to product lines; "team" becomes "community"                      | Accepted |
