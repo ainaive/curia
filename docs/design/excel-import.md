@@ -80,9 +80,11 @@ The user maps each column to a Curia field, or to 不导入. The rules:
 
 The 保存为本团队映射模板 checkbox (on by default) upserts the team's template, keyed by header
 text so that reordered columns still match. Template filtering calls the same resolver as row
-validation: team value mappings that a current team name or alias resolves (exactly or by a
-unique punctuation-folded match) are not written, and stored mappings for such a value are
-ignored when the template is loaded. Manual mappings for genuinely ambiguous folded names stay.
+validation, both when a template is saved and when it is loaded. A team value mapping is left
+out only when a current team name or alias resolves its value (exactly or by a unique
+punctuation-folded match) to the same team the mapping names: such an entry only restates the
+table. A mapping that selects a different team is a manual choice; it is written, kept and
+effective. So is a mapping for a genuinely ambiguous folded name.
 The current name/alias table therefore wins: saving an alias does not also bake its raw value
 into the template, and deleting or reassigning an alias changes how the next import routes that
 value. Adding an alias removes a stored mapping only when the alias is what made its value
