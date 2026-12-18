@@ -90,7 +90,14 @@ resolvable: the raw value is spelled by the alias, does not resolve to one team 
 afterwards resolves to exactly one team other than the stored one. A value the real worksheet
 kept ambiguous (QA-Test and QA Test fold alike) may look unique against the table alone, so the
 comparison is against the table without the changed alias. Deleting an alias never removes a
-mapping: the value then resolves to nothing, and the manual choice is still what routes it.
+stored mapping.
+
+Retaining an entry and routing by it are separate questions. When a template is loaded, an
+entry is dropped only if the names/aliases resolve its value to the same team the entry names;
+such an entry only restates the table. An entry that resolves to a different team is a manual
+choice and is kept, and it routes the value. This is what keeps a choice valid after an alias
+is deleted: "A B" may then resolve uniquely to A_B, but the admin mapped it elsewhere on
+purpose, and the worksheet that made it ambiguous is no longer available to prove it.
 
 Coming back to change which column feeds which field clears every row's 合并两行 and +1 decision,
 because the new titles can match different rows or requirements. Skips and 仍然导入 stay, as do
