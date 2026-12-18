@@ -9,6 +9,7 @@ import {
   communityAlias,
   communityMember,
   devTeam,
+  mappingTemplate,
   productLine,
   release,
   user,
@@ -63,4 +64,28 @@ test("0005 inserts still work with the community default and an existing 底座 
   await db.execute(sql`insert into requesting_team (id, name) values ('second', '升级中')`);
   const rows = await db.select().from(community);
   expect(rows.map((row) => row.productLineId)).toEqual([line.id, line.id]);
+});
+
+test("a seeded alias clears stored mappings its spelling made stale", async () => {
+  // An older import saved 欧拉 → MyTeam as a manual choice. Seeding the
+  // official 欧拉 → openEuler alias must retire it, or imports keep routing
+  // 欧拉 to MyTeam without any error. The mapping has to exist before the
+  // seed runs: once the alias is in place the cleanup has nothing left to do.
+  const [line] = await db.insert(productLine).values({ name: "底座" }).returning();
+  const [myTeam] = await db
+    .insert(community)
+    .values({ name: "MyTeam", productLineId: line.id })
+    .returning();
+  await db.insert(mappingTemplate).values({
+    communityId: myTeam.id,
+    headers: {},
+    values: { team: { 欧拉: myTeam.id } },
+    updatedById: null,
+  });
+  await seedReferenceData(db);
+  const [template] = await db
+    .select()
+    .from(mappingTemplate)
+    .where(eq(mappingTemplate.communityId, myTeam.id));
+  expect(template.values.team?.["欧拉"]).toBeUndefined();
 });

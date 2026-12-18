@@ -3,7 +3,11 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { communityExactKey as key } from "@/domain/import";
-import { lockCommunityNames, lockProductLineNames } from "@/server/admin";
+import {
+  addCommunityAliasesInTransaction,
+  lockCommunityNames,
+  lockProductLineNames,
+} from "@/server/admin";
 import type { Db } from "./index";
 import * as schema from "./schema";
 import { SEED_COMMUNITIES, SEED_PRODUCT_LINES, type SeedCommunity } from "./seed-data";
@@ -40,7 +44,7 @@ export async function seedReferenceData(db: Db, extra: SeedCommunity[] = []) {
       const [row] = await tx.insert(schema.community).values({ name, productLineId }).returning();
       names.set(key(name), row.id);
     }
-    const pending: (typeof schema.communityAlias.$inferInsert)[] = [];
+    const pending: { communityId: string; alias: string }[] = [];
     for (const c of communities) {
       const communityId = names.get(key(c.name))!;
       for (const alias of c.aliases) {
@@ -51,11 +55,15 @@ export async function seedReferenceData(db: Db, extra: SeedCommunity[] = []) {
           throw new Error(`Alias already claimed: ${alias} (for ${c.name})`);
         }
         if (owner) continue;
-        pending.push({ communityId, alias, aliasKey });
+        pending.push({ communityId, alias });
         aliases.set(aliasKey, communityId);
       }
     }
-    if (pending.length) await tx.insert(schema.communityAlias).values(pending);
+    // Go through the same path an administrator uses, so a seeded alias also
+    // clears stored template mappings its spelling made stale. Inserting
+    // directly would leave a saved 欧拉 → Ascend routing imports to Ascend
+    // after the official 欧拉 → openEuler alias is seeded.
+    await addCommunityAliasesInTransaction(tx, pending);
   });
 }
 
