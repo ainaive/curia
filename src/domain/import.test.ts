@@ -252,6 +252,33 @@ describe("autoMapColumns", () => {
     }
   });
 
+  test("a bare community alias matches a whole header only, in every rank", () => {
+    // 社区优先级 is a priority and 社区期望上线时间 a date; neither is the
+    // community. A real community column elsewhere in the sheet still wins.
+    expect(autoMapColumns(["需求标题", "所属部门", "紧急程度", "社区优先级"])).toEqual({
+      0: "title",
+      1: "team",
+      2: "urgency",
+    });
+    // 社区优先级 itself is a priority, so it is the urgency column.
+    expect(autoMapColumns(["需求标题", "社区优先级"])).toEqual({ 0: "title", 1: "urgency" });
+  });
+
+  test("an AtomGit account column is the submitter, not metadata", () => {
+    // 提交人（AtomGit 账号） holds the submitter's login, so it names the
+    // person and outranks a responsible person listed separately.
+    for (const header of [
+      "提交人（AtomGit 账号）",
+      "提交人（AtomGit 用户名）",
+      "提交人（AtomGit 账户）",
+    ]) {
+      expect(autoMapColumns(["需求标题", header, "负责人"])).toEqual({
+        0: "title",
+        1: "submitter",
+      });
+    }
+  });
+
   test("legacy community headers still match alongside contacts and other community fields", () => {
     for (const header of ["所属部门", "申请团队", "团队（必填）"]) {
       expect(

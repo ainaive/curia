@@ -118,8 +118,11 @@ const CONTACT_DETAIL = /电话|邮箱|手机|地址|微信|邮编/;
 // candidates are ranked. Headers arrive normalised, so 提交人（姓名/部门） is
 // 提交人姓名部门: an explicit submitter whose annotation mentions a department
 // is still the person, which is why 姓名 anywhere in the header clears it.
+// An AtomGit account is different: 提交人（AtomGit 账号） and 提交人（AtomGit
+// 用户名） hold the login of the submitter, so they are identity, not metadata.
 const SUBMITTER_METADATA = (header: string) =>
   !header.includes("姓名") &&
+  !/atomgit(?:账号|用户名|账户)$/.test(header) &&
   (/(?:部门|团队|单位|账号)$/.test(header) || /^submitter\s*email$/.test(header));
 
 const SUBMITTER_RANKS: readonly { aliases: string[]; exclude?: RegExp }[] = [
@@ -159,8 +162,11 @@ const PERSON_HEADER = /负责人|联系人/;
 
 /** The column that names the community, or -1. Saved mappings come first and are not considered here. */
 function communityColumn(headers: string[], unmapped: (index: number) => boolean): number {
+  // A bare 社区 / 团队 / 部门 matches a whole header only, whatever rank it
+  // is in: matching it as a substring would read 社区优先级, a priority, as
+  // the community.
   const matches = (alias: string, header: string, exact: boolean) =>
-    exact ? key(alias) === header : header.includes(key(alias));
+    exact || EXACT_ONLY_HEADERS.has(alias) ? key(alias) === header : header.includes(key(alias));
   for (const { aliases, exactOnly } of COMMUNITY_RANKS) {
     for (const exact of exactOnly ? [true] : [true, false]) {
       const index = headers.findIndex(
