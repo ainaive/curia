@@ -67,3 +67,13 @@ test("an admin action form keeps its input when the action fails", async ({ brow
   await expect(admin.getByText(/找不到用户 @no-such-user/)).toBeVisible();
   await expect(login).toHaveValue("@no-such-user");
 });
+
+test("only admins follow the old teams bookmark", async ({ browser }) => {
+  const member = await signIn(browser, "wanglei");
+  await member.goto("/admin/teams");
+  await expect(member.getByRole("heading", { name: "404" })).toBeVisible();
+  await expect(member).toHaveURL(/\/admin\/teams$/);
+  const admin = await signIn(browser, "admin");
+  await admin.goto("/admin/teams");
+  await expect(admin).toHaveURL(/\/admin\/communities$/);
+});

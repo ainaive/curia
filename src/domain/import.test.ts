@@ -17,6 +17,10 @@ import {
 } from "./import";
 
 describe("autoMapColumns", () => {
+  test("a community contact does not supply the requesting community", () => {
+    expect(autoMapColumns(["需求标题", "社区负责人"])).toEqual({ 0: "title", 1: "submitter" });
+  });
+
   test("recognises the design's spreadsheet headers", () => {
     const headers = [
       "需求名称",

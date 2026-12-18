@@ -24,7 +24,7 @@ import {
   user,
 } from "@/db/schema";
 import { communityExactKey } from "@/domain/import";
-import { lockCommunityNames } from "./admin";
+import { lockCommunityNames, lockProductLineNames } from "./admin";
 import { deleteBlobs } from "@/storage/blob";
 import { actorFor, ServiceError, userIsAdmin, type ServiceUser } from "./actor";
 import {
@@ -45,6 +45,7 @@ import {
   transitionRequirement,
 } from "./requirements";
 
+const DEMO_LINE_ID = "demo-product-line";
 const communityId = (key: DemoTeamKey) => `demo-team-${key}`;
 const userId = (key: DemoPersonKey) => `demo-user-${key}`;
 const releaseId = (key: string) => `demo-release-${key}`;
@@ -105,24 +106,20 @@ export async function seedDemoData(admin: ServiceUser): Promise<{ requirements: 
     if (names.some((name) => taken.has(communityExactKey(name)))) {
       throw new ServiceError("演示社区名称已被社区或别名占用，请先重命名后再生成");
     }
-    const [demoLine] = await tx
-      .insert(productLine)
-      .values({ id: "demo-product-line", name: "演示产品线" })
-      .onConflictDoNothing()
-      .returning({ id: productLine.id });
-    const demoLineId =
-      demoLine?.id ??
-      (
-        await tx
-          .select({ id: productLine.id })
-          .from(productLine)
-          .where(eq(productLine.id, "demo-product-line"))
-      )[0].id;
+    await lockProductLineNames(tx);
+    // A real community may still use the line from a previous demo.
+    const lines = await tx.select().from(productLine);
+    if (!lines.some((line) => line.id === DEMO_LINE_ID)) {
+      if (lines.some((line) => line.name === "演示产品线")) {
+        throw new ServiceError("产品线「演示产品线」已存在，请先重命名后再生成演示数据");
+      }
+      await tx.insert(productLine).values({ id: DEMO_LINE_ID, name: "演示产品线" });
+    }
     await tx.insert(community).values(
       (Object.entries(DEMO_TEAMS) as [DemoTeamKey, string][]).map(([key, name]) => ({
         id: communityId(key),
         name,
-        productLineId: demoLineId,
+        productLineId: DEMO_LINE_ID,
       })),
     );
     await tx.insert(user).values(
@@ -274,6 +271,8 @@ export async function clearDemoData(
 ): Promise<{ requirements: number }> {
   assertAdmin(admin);
   const { removed, files } = await db.transaction(async (tx) => {
+    await lockCommunityNames(tx);
+    await lockProductLineNames(tx);
     // A demo requirement an admin moved to a real team is still demo data, and
     // its demo submitter could not be deleted while it remained.
     const reqs = await tx
@@ -308,6 +307,17 @@ export async function clearDemoData(
     }
     await tx.delete(importJob).where(inArray(importJob.communityId, DEMO_TEAM_IDS));
     await tx.delete(community).where(inArray(community.id, DEMO_TEAM_IDS));
+
+    // Keep a demo line referenced by real communities or legacy 0005 rows.
+    await tx
+      .delete(productLine)
+      .where(
+        and(
+          eq(productLine.id, DEMO_LINE_ID),
+          sql`not exists (select 1 from ${community} where ${community.productLineId} = ${DEMO_LINE_ID})`,
+          sql`not exists (select 1 from ${requirement} where ${requirement.legacyProductLineId} = ${DEMO_LINE_ID})`,
+        ),
+      );
 
     // A demo release that a real requirement was scheduled into stays.
     const inUse = tx

@@ -24,7 +24,12 @@ export function isGeneratedTemplateHelperSheet(name: string, header: string[]): 
   // parser drops empty trailing cells, so a one-column sheet has no second
   // header at all.
   const noOthers = (beyond: number) => header.every((cell, i) => i < beyond || cell === "");
-  if (name === TEMPLATE_OPTIONS_SHEET) return header[0] === "社区" && noOthers(1);
+  if (name === TEMPLATE_OPTIONS_SHEET) {
+    return (
+      (header[0] === "社区" && noOthers(1)) ||
+      (header[0] === "团队" && header[1] === "产品线" && noOthers(2))
+    );
+  }
   if (name === TEMPLATE_HELP_SHEET)
     return header[0] === "字段" && header[1] === "说明" && noOthers(2);
   return false;

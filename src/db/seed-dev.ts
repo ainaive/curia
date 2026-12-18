@@ -9,12 +9,8 @@ import { Pool } from "pg";
 import type { Role } from "@/domain/model";
 import { FAKE_USERS } from "../../scripts/fake-atomgit";
 import { communityExactKey } from "@/domain/import";
-import {
-  DIZUO_PRODUCT_LINE,
-  SEED_COMMUNITIES,
-  SEED_PRODUCT_LINES,
-  type SeedCommunity,
-} from "./seed-data";
+import { seedReferenceData } from "./seed-reference";
+import { DIZUO_PRODUCT_LINE, type SeedCommunity } from "./seed-data";
 import * as schema from "./schema";
 
 const SAMPLE_COMMUNITIES: SeedCommunity[] = [
@@ -51,38 +47,7 @@ export async function seed(connectionString: string) {
   const pool = new Pool({ connectionString, max: 1 });
   const db = drizzle(pool, { schema });
   try {
-    // Product lines and the communities from the requirements spreadsheet.
-    // Each community carries its product line and import aliases; existing
-    // rows are left alone so edits made in the admin pages survive a re-seed.
-    for (const name of SEED_PRODUCT_LINES) {
-      await db.insert(schema.productLine).values({ name }).onConflictDoNothing();
-    }
-    // Sample communities the e2e specs and fake users are written against.
-    for (const line of [...SAMPLE_COMMUNITIES, ...SEED_COMMUNITIES]) {
-      const [productLine] = await db
-        .select({ id: schema.productLine.id })
-        .from(schema.productLine)
-        .where(eq(schema.productLine.name, line.productLine));
-      const [community] = await db
-        .insert(schema.community)
-        .values({ name: line.name, productLineId: productLine.id })
-        .onConflictDoNothing()
-        .returning({ id: schema.community.id });
-      const communityId =
-        community?.id ??
-        (
-          await db
-            .select({ id: schema.community.id })
-            .from(schema.community)
-            .where(eq(schema.community.name, line.name))
-        )[0].id;
-      for (const alias of line.aliases) {
-        await db
-          .insert(schema.communityAlias)
-          .values({ communityId, alias, aliasKey: communityExactKey(alias) })
-          .onConflictDoNothing();
-      }
-    }
+    await seedReferenceData(db, SAMPLE_COMMUNITIES);
     for (const t of DEV_TEAMS) {
       await db
         .insert(schema.devTeam)
@@ -99,7 +64,8 @@ export async function seed(connectionString: string) {
     }
 
     const teams = await db.select().from(schema.community);
-    const communityId = (name: string) => teams.find((t) => t.name === name)!.id;
+    const communityId = (name: string) =>
+      teams.find((t) => communityExactKey(t.name) === communityExactKey(name))!.id;
 
     for (const fake of FAKE_USERS) {
       const person = PEOPLE[fake.login];
@@ -148,6 +114,11 @@ export async function seed(connectionString: string) {
 if (import.meta.main) {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL must be set");
+  if (process.env.VERCEL_ENV === "production" || process.env.NODE_ENV === "production") {
+    throw new Error(
+      "Development seed disabled in production. Use db:seed:reference for communities.",
+    );
+  }
   await seed(url);
   console.log("Seeded reference data and fake AtomGit users");
 }

@@ -25,6 +25,7 @@ import {
 } from "@/db/schema";
 import {
   autoMapColumns,
+  IMPORT_FIELDS,
   orphanedMerges,
   communitySourceNames,
   validateRows,
@@ -176,13 +177,28 @@ function withoutStatus(mapping: ImportMappingInput): ImportMappingInput {
   return { columns, values };
 }
 
+// Old jobs and templates can still contain the retired productLine key.
+// Filter only on read so a rollback can continue using the original JSON.
+function currentMapping(mapping: ImportMappingInput): ImportMappingInput {
+  return {
+    columns: Object.fromEntries(
+      Object.entries(mapping.columns).filter(([, field]) => IMPORT_FIELDS.includes(field)),
+    ),
+    values: Object.fromEntries(
+      Object.entries(mapping.values).filter(([field]) =>
+        IMPORT_FIELDS.includes(field as ImportField),
+      ),
+    ),
+  };
+}
+
 async function loadJob(u: ServiceUser, id: string, tx: Executor = db, lock = false) {
   const query = tx.select().from(importJob).where(eq(importJob.id, id));
   const [job] = await (lock ? query.for("update") : query);
   if (!job) throw new ServiceError("导入任务不存在");
   if (!userIsAdmin(u) && job.createdById !== u.id)
     throw new ServiceError("只能查看自己创建的导入任务");
-  return job;
+  return { ...job, mapping: currentMapping(job.mapping) };
 }
 
 export async function createImportJob(
@@ -209,14 +225,14 @@ export async function createImportJob(
     aliases: aliases.filter((a) => a.communityId === t.id).map((a) => a.alias),
   }));
   const columns = autoMapColumns(sheet.header, template?.headers);
-  const initial: ImportMappingInput = {
+  const initial = currentMapping({
     columns,
     values: withoutResolvableCommunityMappings(
       template?.values ?? {},
       communityOptions,
       communitySourceNames(sheet.rows, { columns, values: {} }),
     ),
-  };
+  });
   const mapping = userIsAdmin(u) ? initial : withoutStatus(initial);
   const [job] = await db
     .insert(importJob)

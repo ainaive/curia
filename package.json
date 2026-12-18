@@ -17,7 +17,8 @@
     "verify": "bun run lint && bun run format:check && bun run typecheck && bun run test && bun run build",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "bun src/db/migrate.ts",
-    "db:seed": "bun src/db/seed.ts",
+    "db:seed": "bun src/db/seed-dev.ts",
+    "db:seed:reference": "bun src/db/seed-reference.ts",
     "db:studio": "drizzle-kit studio",
     "fake-atomgit": "bun scripts/fake-atomgit.ts",
     "atomgit:spike": "bun scripts/atomgit-spike.ts"

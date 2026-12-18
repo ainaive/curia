@@ -4,6 +4,11 @@ The schema is defined in Drizzle in `src/db/schema.ts`, and better-auth's tables
 `src/db/auth-schema.ts`. Migrations are generated into `drizzle/` with `bun run db:generate`.
 Never write them by hand.
 
+Community names in this diagram are logical names. During rollout, Drizzle maps
+`community`, `communityAlias`, `communityMember` and `communityId` to the existing
+`requesting_team`, `requesting_team_alias`, `team_member` and `team_id` identifiers.
+See [ADR 0025](../adr/0025-community-rollout.md).
+
 ## Overview
 
 ```mermaid
@@ -40,7 +45,7 @@ erDiagram
 | `session`, `account`, `verification` | better-auth. Sessions live in Postgres for 14 days and are refreshed daily                                                                                                                               |
 | `community`                          | A community that raises requirements (提出社区). Unique `name` and a required `product_line_id`; has an `archived` flag, but no UI sets it yet                                                           |
 | `community_alias`                    | Alternative spellings of a community used by Excel import: `community_id`, `alias`, and a case/width-normalised `alias_key` (unique). Names and aliases share one uniqueness namespace                   |
-| `product_line`                       | Admin-managed product line: unique `name`. Every community belongs to exactly one; a requirement's product line is its community's, so `requirement` has no product-line column                          |
+| `product_line`                       | Admins maintain unique product line names. Each community belongs to one line. Requirements inherit that line and ignore the legacy `requirement.product_line_id`.                                       |
 | `community_member`                   | Membership, keyed by `(community_id, user_id)`. The per-community `is_liaison` flag is what makes someone a 接口人; there is no separate role for it                                                     |
 | `dev_team`                           | A team that builds AtomGit (开发团队): `repo_owner/repo_name` for its issues and `capacity_per_release` in person-weeks (default 10). `archived` hides it from scheduling, load and webhook registration |
 
@@ -89,7 +94,7 @@ The `requirement` row holds:
 | Table              | Purpose                                                                                                                                                                                  |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `import_job`       | Excel wizard state: `header`, `mapping` and `rows` as jsonb; `status` is `mapping`, `review` or `done`; `result` holds the counts and per-status import summary. A refresh loses nothing |
-| `mapping_template` | One saved column and value mapping per team, keyed by header text so it survives reordered columns                                                                                       |
+| `mapping_template` | One saved column and value mapping per community, keyed by header text so it survives reordered columns                                                                                  |
 | `job`              | The outbox: `kind`, `payload`, unique `dedupe_key`, `status` (`pending`, `running`, `done` or `failed`), `attempts`, `rerun`, `run_after`, `locked_at`, `claim_token`, `last_error`      |
 | `notification`     | In-app notifications: `kind`, `title`, `body`, `read_at`. Indexed on `(user_id, read_at)` for the unread badge                                                                           |
 

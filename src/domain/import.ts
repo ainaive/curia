@@ -95,7 +95,7 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
   impact: ["影响范围", "影响面", "影响", "impact"],
   urgency: ["紧急程度", "紧急度", "紧急", "优先级", "urgency"],
   type: ["需求类型", "类型", "type"],
-  submitter: ["提交人", "负责人", "提出人", "联系人", "submitter"],
+  submitter: ["提交人", "负责人", "提出人", "联系人", "社区负责人", "社区联系人", "submitter"],
   status: ["AtomGit需求状态", "需求状态", "状态"],
   externalRefs: ["驺吾编号", "RR单", "用户issue", "外部引用", "外部编号", "关联单号"],
 };

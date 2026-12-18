@@ -8,5 +8,5 @@ set -euo pipefail
 export DATABASE_URL_UNPOOLED="$DATABASE_URL"
 bun scripts/db-reset.ts
 bun src/db/migrate.ts
-bun src/db/seed.ts
+bun src/db/seed-dev.ts
 exec bunx next start -p "${PORT:-3100}"

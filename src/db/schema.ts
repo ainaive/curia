@@ -3,6 +3,7 @@
  * unions from src/domain/model.ts: adding a status later is a code change,
  * not an ALTER TYPE migration.
  */
+import { sql } from "drizzle-orm";
 import {
   boolean,
   date,
@@ -56,24 +57,30 @@ export const productLine = pgTable("product_line", {
 
 /**
  * A community that raises requirements (提出社区), e.g. openEuler. Its product
- * line is the one every requirement it raises belongs to.
+ * line is the one every requirement it raises belongs to. Keep the 0005
+ * physical names and a default for old writers during rollout (ADR 0025).
  */
-export const community = pgTable("community", {
-  id: id(),
-  name: text("name").notNull().unique(),
-  productLineId: text("product_line_id")
-    .notNull()
-    .references(() => productLine.id),
-  archived: boolean("archived").default(false).notNull(),
-  createdAt: createdAt(),
-});
+export const community = pgTable(
+  "requesting_team",
+  {
+    id: id(),
+    name: text("name").notNull().unique(),
+    productLineId: text("product_line_id")
+      .default(sql`public.curia_default_product_line()`)
+      .notNull()
+      .references(() => productLine.id),
+    archived: boolean("archived").default(false).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("requesting_team_product_line_idx").on(t.productLineId)],
+);
 
 /** Alternative spellings of a community, used to match imported rows. */
 export const communityAlias = pgTable(
-  "community_alias",
+  "requesting_team_alias",
   {
     id: id(),
-    communityId: text("community_id")
+    communityId: text("team_id")
       .notNull()
       .references(() => community.id, { onDelete: "cascade" }),
     alias: text("alias").notNull(),
@@ -81,13 +88,13 @@ export const communityAlias = pgTable(
     aliasKey: text("alias_key").notNull().unique(),
     createdAt: createdAt(),
   },
-  (t) => [index("community_alias_community_idx").on(t.communityId)],
+  (t) => [index("requesting_team_alias_team_idx").on(t.communityId)],
 );
 
 export const communityMember = pgTable(
-  "community_member",
+  "team_member",
   {
-    communityId: text("community_id")
+    communityId: text("team_id")
       .notNull()
       .references(() => community.id, { onDelete: "cascade" }),
     userId: text("user_id")
@@ -98,7 +105,7 @@ export const communityMember = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.communityId, t.userId] }),
-    index("community_member_user_idx").on(t.userId),
+    index("team_member_user_idx").on(t.userId),
   ],
 );
 
@@ -169,9 +176,13 @@ export const requirement = pgTable(
     /** Original requester's name when a liaison imported the row on their behalf. */
     onBehalfOf: text("on_behalf_of"),
     /** The community that raised it; its product line follows from this. */
-    communityId: text("community_id")
+    communityId: text("team_id")
       .notNull()
       .references(() => community.id),
+    /** Retained for 0005 clients only. Current reads always join through community. */
+    legacyProductLineId: text("product_line_id").references(() => productLine.id, {
+      onDelete: "set null",
+    }),
     expectedDate: date("expected_date", { mode: "string" }),
     releaseId: text("release_id").references(() => release.id, { onDelete: "set null" }),
     /** References from the source system, kept for imported requirements. */
@@ -189,7 +200,8 @@ export const requirement = pgTable(
   },
   (t) => [
     index("requirement_status_idx").on(t.status),
-    index("requirement_community_idx").on(t.communityId),
+    index("requirement_team_idx").on(t.communityId),
+    index("requirement_product_line_idx").on(t.legacyProductLineId),
     index("requirement_submitter_idx").on(t.submitterId),
     index("requirement_release_idx").on(t.releaseId),
   ],
@@ -358,7 +370,7 @@ export type ImportRow = RowInput;
 
 export const importJob = pgTable("import_job", {
   id: id(),
-  communityId: text("community_id")
+  communityId: text("team_id")
     .notNull()
     .references(() => community.id),
   createdById: userRef("created_by_id"),
@@ -380,7 +392,7 @@ export const importJob = pgTable("import_job", {
 });
 
 export const mappingTemplate = pgTable("mapping_template", {
-  communityId: text("community_id")
+  communityId: text("team_id")
     .primaryKey()
     .references(() => community.id, { onDelete: "cascade" }),
   /** Header text → field, so a template survives reordered columns. */

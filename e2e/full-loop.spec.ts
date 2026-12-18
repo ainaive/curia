@@ -230,9 +230,10 @@ test("an admin imports historical rows and keeps saved status mappings", async (
 test("an admin creates a product line and reuses a team alias on import", async ({
   browser,
 }, info) => {
-  const communityName = "openJiuwen";
-  const alias = "openjiuwen社区";
-  const productLine = "计算产品线";
+  const suffix = randomUUID().slice(0, 12);
+  const communityName = `测试社区-${suffix}`;
+  const alias = `导入别名-${suffix}`;
+  const productLine = `计算产品线-${suffix}`;
   // Withdrawn requirements stay searchable and feed duplicate detection, so
   // a rerun's title must not score as similar to the old row. Detection starts
   // at 0.3 and a long shared stem alone exceeds it, so the stem stays short.
@@ -242,7 +243,7 @@ test("an admin creates a product line and reuses a team alias on import", async 
   await fs.mkdir(info.outputDir, { recursive: true });
   await fs.writeFile(
     file,
-    Buffer.from(await buildProductLineWorkbook({ title, team: alias, productLine })),
+    Buffer.from(await buildProductLineWorkbook({ title, team: alias, productLine: "底座" })),
   );
 
   try {
@@ -250,7 +251,9 @@ test("an admin creates a product line and reuses a team alias on import", async 
     await page.goto("/admin/communities");
     await waitForHydratedForm(page.locator("form").filter({ has: page.locator("#new-team") }));
     await page.locator("#new-team").fill(communityName);
+    await page.locator("#new-team-line").selectOption({ label: "底座" });
     await page.getByRole("button", { name: "新建社区" }).click();
+    await expect(page.getByText("已创建社区", { exact: true })).toBeVisible();
     const teamCard = page
       .locator("section")
       .filter({ has: page.locator(`input[name="name"][value="${communityName}"]`) });
@@ -259,6 +262,7 @@ test("an admin creates a product line and reuses a team alias on import", async 
     await waitForHydratedForm(aliasForm);
     await teamCard.locator('input[name="alias"]').fill(alias);
     await teamCard.getByRole("button", { name: "添加别名" }).click();
+    await expect(page.getByText("已添加社区别名", { exact: true })).toBeVisible();
     await expect(teamCard.getByText(alias, { exact: true })).toBeVisible();
 
     await page.goto("/admin/product-lines");
@@ -282,6 +286,8 @@ test("an admin creates a product line and reuses a team alias on import", async 
       .locator('select[name="productLineId"]')
       .selectOption({ label: productLine });
     await communityCard.getByRole("button", { name: "保存" }).click();
+    await expect(page.getByText("已调整所属产品线", { exact: true })).toBeVisible();
+    await page.reload();
     await expect(
       communityCard.locator(
         `select[name="productLineId"] option:checked:text-is("${productLine}")`,

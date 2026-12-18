@@ -52,7 +52,7 @@ export async function lockCommunityNames(tx: Executor) {
   await tx.execute(sql`select pg_advisory_xact_lock(4242002)`);
 }
 
-async function lockProductLineNames(tx: Executor) {
+export async function lockProductLineNames(tx: Executor) {
   await tx.execute(sql`select pg_advisory_xact_lock(4242003)`);
 }
 
@@ -113,6 +113,7 @@ export async function createCommunities(u: ServiceUser, teamNames: string[]) {
     if (toCreate.length === 0) return { created: [] as string[] };
     // The wizard creates communities without asking for a product line; they
     // start under a fallback line an admin can move them from later.
+    await lockProductLineNames(tx);
     const [fallback] = await tx
       .insert(productLine)
       .values({ name: UNCATEGORISED_PRODUCT_LINE })
@@ -401,7 +402,7 @@ function capacity(n: number): number {
 export async function saveDevTeam(u: ServiceUser, id: string | null, input: DevTeamInput) {
   assertAdmin(u);
   const values = {
-    name: name(input.name, "社区名称"),
+    name: name(input.name, "团队名称"),
     ...parseRepo(input.repo),
     capacityPerRelease: capacity(input.capacityPerRelease),
   };
@@ -410,7 +411,7 @@ export async function saveDevTeam(u: ServiceUser, id: string | null, input: DevT
       id
         ? db.update(devTeam).set(values).where(eq(devTeam.id, id))
         : db.insert(devTeam).values(values),
-    `开发社区「${values.name}」已存在`,
+    `开发团队「${values.name}」已存在`,
   );
 }
 

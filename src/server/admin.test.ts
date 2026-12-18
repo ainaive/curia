@@ -109,6 +109,16 @@ describe("dev teams", () => {
       repo: "atomgit-dev/artifact",
       capacityPerRelease: 8,
     });
+    await expect(
+      saveDevTeam(w.admin, null, { name: "", repo: "atomgit-dev/artifact", capacityPerRelease: 8 }),
+    ).rejects.toThrow("请填写团队名称");
+    await expect(
+      saveDevTeam(w.admin, null, {
+        name: "制品组",
+        repo: "atomgit-dev/artifact",
+        capacityPerRelease: 8,
+      }),
+    ).rejects.toThrow("开发团队「制品组」已存在");
     const [t] = await db.select().from(devTeam).where(eq(devTeam.name, "制品组"));
     expect(t).toMatchObject({
       repoOwner: "atomgit-dev",

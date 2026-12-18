@@ -696,6 +696,40 @@ describe("import flow", () => {
     expect(row.communityId).toBe(w.pay);
   });
 
+  test("legacy template and job mappings keep community choices and ignore productLine", async () => {
+    const legacy = { team: { 旧称: w.fe }, productLine: { 旧产品线: w.line } };
+    await db.insert(mappingTemplate).values({
+      communityId: w.pay,
+      headers: JSON.parse('{"提出团队":"team","产品线":"productLine"}'),
+      values: legacy,
+    });
+    const id = await createImportJob(w.admin, {
+      communityId: w.pay,
+      fileName: "旧模板.xlsx",
+      sheet: {
+        name: "旧模板",
+        header: ["需求标题", "提出团队", "产品线"],
+        rows: [{ rowNumber: 2, cells: ["导入旧数据", "旧称", "旧产品线"] }],
+      },
+    });
+    const review = await getImportReview(w.admin, id);
+    expect(review.job.mapping).toEqual({
+      columns: { 0: "title", 1: "team" },
+      values: { team: legacy.team },
+    });
+    expect(review.validated[0].values.communityId).toBe(w.fe);
+    await db
+      .update(importJob)
+      .set({
+        mapping: {
+          columns: JSON.parse('{"0":"title","1":"team","2":"productLine"}'),
+          values: legacy,
+        },
+      })
+      .where(eq(importJob.id, id));
+    expect((await getImportReview(w.admin, id)).job.mapping).toEqual(review.job.mapping);
+  });
+
   test("a product-line column is ignored; the line comes from the community", async () => {
     // A requirement's product line follows from its community, so a sheet's
     // 产品线 column is no longer imported. The workbook still has one.

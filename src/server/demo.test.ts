@@ -5,6 +5,7 @@ import {
   decision,
   job,
   plusOne,
+  productLine,
   release,
   community,
   requirement,
@@ -13,7 +14,7 @@ import {
 } from "@/db/schema";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import { clearDemoData, DEMO_TEAM_IDS, demoDataStatus, seedDemoData } from "./demo";
-import { addCommunityAlias } from "./admin";
+import { addCommunityAlias, setCommunityProductLine } from "./admin";
 import { actorFor } from "./actor";
 import { addAttachment, createRequirement, transitionRequirement } from "./requirements";
 
@@ -34,6 +35,14 @@ async function statusCounts() {
 }
 
 describe("seedDemoData", () => {
+  test("reports a real line with the demo name and leaves it intact", async () => {
+    const [line] = await db.insert(productLine).values({ name: "演示产品线" }).returning();
+    await expect(seedDemoData(w.admin)).rejects.toThrow("产品线「演示产品线」已存在");
+    expect((await demoDataStatus()).present).toBe(false);
+    await clearDemoData(w.admin);
+    expect(await db.select().from(productLine).where(eq(productLine.id, line.id))).toEqual([line]);
+  });
+
   test("refuses a demo team name an alias already claims", async () => {
     await addCommunityAlias(w.admin, w.pay, "支付中台（演示）");
     await expect(seedDemoData(w.admin)).rejects.toThrow("演示社区名称已被社区或别名占用");
@@ -137,6 +146,17 @@ describe("seedDemoData", () => {
 });
 
 describe("clearDemoData", () => {
+  test("keeps a demo line in use by a real community and reuses it", async () => {
+    await seedDemoData(w.admin);
+    await setCommunityProductLine(w.admin, w.pay, "demo-product-line");
+    await clearDemoData(w.admin);
+    expect(
+      await db.select().from(productLine).where(eq(productLine.id, "demo-product-line")),
+    ).toHaveLength(1);
+    await seedDemoData(w.admin);
+    expect((await demoDataStatus()).present).toBe(true);
+  });
+
   test("removes every demo row and leaves real data alone", async () => {
     const real = await createRequirement(w.submitter, requirementInput(w.pay), { submit: true });
     await seedDemoData(w.admin);
@@ -149,6 +169,9 @@ describe("clearDemoData", () => {
     expect(await db.select().from(user).where(like(user.id, "demo-%"))).toEqual([]);
     expect(await db.select().from(release).where(like(release.id, "demo-%"))).toEqual([]);
 
+    expect(
+      await db.select().from(productLine).where(eq(productLine.id, "demo-product-line")),
+    ).toHaveLength(0);
     const left = await db.select({ id: requirement.id }).from(requirement);
     expect(left).toEqual([{ id: real.id }]);
     expect(await db.select().from(community).where(eq(community.id, w.pay))).toHaveLength(1);

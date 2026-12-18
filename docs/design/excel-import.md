@@ -35,7 +35,7 @@ The file goes as multipart to `/api/import/upload`; it is not uploaded to Blob. 
 - **Shape:** the first visible sheet that has a header row and at least one data row is used, up
   to 30 columns and 1000 rows. Hidden worksheets are skipped, and a sheet named 说明/选项 is
   skipped only when its header row is exactly the generated helper structure (only 字段/说明
-  and for 选项 only 社区), so a community's own sheet with those names — or with extra columns —
+  and for 选项 either 社区 or the legacy 团队/产品线 pair), so a community's own sheet with those names — or with extra columns —
   still imports.
 - **Format:** dates are converted to ISO, Excel hyperlinks are kept with their cell values, and a
   file that isn't `.xlsx` is rejected with a readable error.
@@ -45,6 +45,11 @@ community's saved `mapping_template` first, then header synonyms (需求名称/�
 期望交付日期, …). For the history format it also recognises 驺吾需求名称 as the title fallback,
 提出社区 as the community, AtomGit需求状态 as the source-status column,
 and 驺吾编号/RR单/用户issue as external refs.
+
+Existing templates and jobs can contain a retired `productLine` column and value mapping.
+The wizard ignores these keys when reading saved JSON. A legacy 提出团队 column still maps
+to `team`, and the matched community supplies the product line. Communities created through
+the wizard start on 未分类 until an admin assigns them.
 
 ### 2 · Field mapping
 

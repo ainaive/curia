@@ -157,8 +157,8 @@ export default async function SettingsPage() {
           <section className="rounded-xl border bg-card p-5 lg:col-span-2">
             <h2 className="mb-1 text-base font-semibold">演示数据</h2>
             <p className="text-sm text-muted-foreground">
-              生成 4 个「（演示）」社区、10 位演示成员（无法登录，不发邮件）、2 个演示版本和 17
-              条覆盖各状态的需求，最多推进到「已接受」，不会写入
+              生成 1 条演示产品线、4 个「（演示）」社区、10 位演示成员（无法登录，不发邮件）、2
+              个演示版本和 17 条覆盖各状态的需求，最多推进到「已接受」，不会写入
               AtomGit。所有登录用户都能看到这些数据。
             </p>
             <p className="mt-3 text-sm">

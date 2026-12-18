@@ -55,11 +55,14 @@ describe("parseWorkbook", () => {
     expect(parsed.sheet.rows).toHaveLength(1);
   });
 
-  test("a sheet named 选项 with the generated structure is skipped", async () => {
+  test.each([
+    { header: ["社区"], values: ["支付中台"] },
+    { header: ["团队", "产品线"], values: ["支付中台", "计算产品线"] },
+  ])("skips a visible 选项 helper with headers $header", async ({ header, values }) => {
     const workbook = new ExcelJS.Workbook();
     const options = workbook.addWorksheet("选项");
-    options.addRow(["社区"]);
-    options.addRow(["支付中台"]);
+    options.addRow(header);
+    options.addRow(values);
     const archives = workbook.addWorksheet("Archives");
     archives.addRow(["需求标题", "提出社区"]);
     archives.addRow(["归档需求", "支付中台"]);
