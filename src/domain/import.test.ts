@@ -517,11 +517,20 @@ describe("unrecognisedValues", () => {
 });
 
 describe("withoutResolvableTeamMappings", () => {
-  test("drops a mapping the alias table resolves with the import's fuzzy rules", () => {
+  test("drops a restated mapping: the value resolves to the team it names", () => {
     const teams = [{ id: "t-old", name: "Other", aliases: ["Old-Team"] }];
     expect(
-      withoutResolvableTeamMappings({ team: { "Old Team": "t-stale" } }, teams, ["Old Team"]).team,
+      withoutResolvableTeamMappings({ team: { "Old Team": "t-old" } }, teams, ["Old Team"]).team,
     ).toEqual({});
+  });
+
+  test("keeps a manual choice the table now resolves to another team", () => {
+    // The admin mapped this value elsewhere on purpose; after an alias is
+    // deleted the value may resolve uniquely to a different team, and the
+    // worksheet that made it ambiguous is gone. The choice still stands.
+    const teams = [{ id: "t-a", name: "A_B" }];
+    const values = { team: { "A B": "t-c" } };
+    expect(withoutResolvableTeamMappings(values, teams, ["A B"]).team).toEqual(values.team);
   });
 
   test("keeps manual choices for genuinely ambiguous source names", () => {

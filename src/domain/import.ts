@@ -386,9 +386,17 @@ export function teamSourceNames(rows: RowInput[], mapping: ImportMappingInput): 
 }
 
 /**
- * Drop team mappings the current names/aliases resolve; keep manual choices
- * for ambiguous values. `sourceNames` must be the sheet's real team values:
- * the ambiguity guard (C++ vs C#) only exists with the full source set.
+ * Drop stored team mappings the current names/aliases now resolve to the
+ * same team the entry names; those restate what the table already says. An
+ * entry that resolves to a different team is a manual choice and is kept:
+ * the alias table must not quietly reroute it. So is one that stays
+ * ambiguous. `sourceNames` must be the sheet's real team values: the
+ * ambiguity guard (C++ vs C#) only exists with the full source set.
+ *
+ * Comparing with the stored team matters after an alias is deleted. The
+ * value may then resolve uniquely to another team (A B against A_B once the
+ * alias A-B is gone), but the admin mapped it elsewhere on purpose, and the
+ * worksheet that made it ambiguous is no longer available to prove it.
  */
 export function withoutResolvableTeamMappings(
   values: ImportMappingInput["values"],
@@ -398,7 +406,9 @@ export function withoutResolvableTeamMappings(
   if (!values.team) return values;
   const resolve = makeNameResolver(teams, sourceNames);
   const team = Object.fromEntries(
-    Object.entries(values.team).filter(([raw]) => resolve(raw).id === null),
+    Object.entries(values.team).filter(
+      ([raw, teamId]) => resolve(raw).id === null || resolve(raw).id !== teamId,
+    ),
   );
   return { ...values, team };
 }

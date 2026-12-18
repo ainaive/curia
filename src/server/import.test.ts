@@ -321,13 +321,15 @@ describe("import flow", () => {
 
   test("a current team alias wins over a stored template mapping", async () => {
     const raw = "模板冲突团队";
-    await addTeamAlias(w.admin, w.pay, raw);
     await db.insert(mappingTemplate).values({
       teamId: w.pay,
       headers: {},
       values: { team: { [raw]: w.fe } },
       updatedById: w.admin.id,
     });
+    // The alias is registered through the service, which is also what clears
+    // a stored entry that now contradicts it.
+    await addTeamAlias(w.admin, w.pay, raw);
     const { sheet } = await parseWorkbook(
       await buildHistoryWorkbook([["", "", raw, "E2E template conflict", "", "", ""]]),
     );
@@ -405,6 +407,28 @@ describe("import flow", () => {
     expect(template.values.team).toEqual({ "A B": w.pay });
   });
 
+  test("a manual choice survives template load after its alias is deleted", async () => {
+    // A_B and the alias A-B both fold "A B", so the admin mapped it to a
+    // third team. Deleting the alias leaves A B alone against A_B, where it
+    // resolves uniquely; the stored choice must still be what routes it.
+    await createRequestingTeam(w.admin, "A_B");
+    const alias = await addTeamAlias(w.admin, w.fe, "A-B");
+    await db.insert(mappingTemplate).values({
+      teamId: w.pay,
+      headers: {},
+      values: { team: { "A B": w.pay } },
+      updatedById: w.admin.id,
+    });
+    await removeTeamAlias(w.admin, alias.id);
+    const { sheet } = await parseWorkbook(
+      await buildHistoryWorkbook([["", "", "A B", "E2E manual choice kept", "", "", ""]]),
+    );
+    const id = await createImportJob(w.admin, { teamId: w.pay, fileName: "A.xlsx", sheet });
+    const review = await getImportReview(w.admin, id);
+    expect(review.validated[0].values.teamId).toBe(w.pay);
+    expect(review.summary.error).toBe(0);
+  });
+
   test("an alias change keeps a mapping the sheet kept ambiguous", async () => {
     // The worksheet holds both QA-Test and QA Test. They fold alike, so the
     // sheet needs a manual mapping for QA Test even though only one team
@@ -470,13 +494,13 @@ describe("import flow", () => {
   });
 
   test("a fuzzy alias takes precedence over a stored template mapping", async () => {
-    await addTeamAlias(w.admin, w.fe, "Old-Team");
     await db.insert(mappingTemplate).values({
       teamId: w.pay,
       headers: {},
       values: { team: { "Old Team": w.pay } },
       updatedById: w.admin.id,
     });
+    await addTeamAlias(w.admin, w.fe, "Old-Team");
     const { sheet } = await parseWorkbook(
       await buildHistoryWorkbook([["", "", "Old Team", "E2E fuzzy alias template", "", "", ""]]),
     );
