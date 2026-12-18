@@ -142,6 +142,27 @@ describe("autoMapColumns", () => {
     expect(autoMapColumns(["所属部门联系人电话"])).toEqual({});
   });
 
+  test("person details and developer contacts never name the submitter", () => {
+    // A department is not a person: with no other candidate the importer
+    // stays the submitter rather than adopting a department name.
+    expect(autoMapColumns(["需求标题", "提交人部门", "提出社区"])).toEqual({
+      0: "title",
+      2: "team",
+    });
+    // Contact details about the submitter do not outrank a responsible person.
+    expect(autoMapColumns(["需求标题", "负责人", "提交人邮箱", "提出社区"])).toEqual({
+      0: "title",
+      1: "submitter",
+      3: "team",
+    });
+    // A developer's contact is not the requester; the community contact is.
+    expect(autoMapColumns(["需求标题", "开发团队联系人", "社区负责人", "提出社区"])).toEqual({
+      0: "title",
+      2: "submitter",
+      3: "team",
+    });
+  });
+
   test("legacy community headers still match alongside contacts and other community fields", () => {
     for (const header of ["所属部门", "申请团队", "团队（必填）"]) {
       expect(

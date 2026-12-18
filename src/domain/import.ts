@@ -101,10 +101,48 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
   impact: ["影响范围", "影响面", "影响", "impact"],
   urgency: ["紧急程度", "紧急度", "紧急", "优先级", "urgency"],
   type: ["需求类型", "类型", "type"],
-  submitter: ["提交人", "提出人", "submitter"],
+  // Submitters are matched by rank, not by this list: see submitterColumn.
+  submitter: [],
   status: ["AtomGit需求状态", "需求状态", "状态"],
   externalRefs: ["驺吾编号", "RR单", "用户issue", "外部引用", "外部编号", "关联单号"],
 };
+
+/**
+ * Which column names the submitter, by rank. A flat "first header that
+ * matches" pass kept mis-assigning person columns: 提交人部门 took the
+ * submitter, 提交人邮箱 beat 负责人, and a developer's contact beat the
+ * community's. So the columns an explicit person column may have are ranked,
+ * and a lower rank is consulted only when no higher one exists.
+ *
+ * Details about a person (department, email, phone) never name them, and a
+ * contact is only a fallback for the submitter, never a preference over one.
+ */
+const SUBMITTER_RANKS: readonly { pattern: RegExp; exclude?: RegExp }[] = [
+  // An explicit submitter column, possibly annotated: 提交人, 提交人（姓名）,
+  // 提交人（姓名/部门）. A column that is only a detail about the submitter,
+  // such as 提交人部门 or 提交人邮箱, is not the person and is excluded.
+  // Headers are matched after punctuation is stripped, so 提交人（姓名/部门）
+  // arrives as 提交人姓名部门: the name first, then whatever else it says.
+  {
+    pattern: /^(?:提交人|提出人)(?:姓名.*)?$/,
+    exclude: /^(?:提交人|提出人)(?:部门|邮箱|电话|手机|账号|单位)/,
+  },
+  // A person who is responsible for the requirement.
+  { pattern: /^负责人$/ },
+  // A community contact, when the sheet has nobody more explicit.
+  { pattern: /^(?:社区)?(?:负责人|联系人)(?:姓名)?$/, exclude: /^开发团队/ },
+];
+
+/** The column that names the submitter, or -1. Saved mappings come first and are not considered here. */
+function submitterColumn(headers: string[], unmapped: (index: number) => boolean): number {
+  for (const { pattern, exclude } of SUBMITTER_RANKS) {
+    const index = headers.findIndex(
+      (h, i) => unmapped(i) && pattern.test(h) && !(exclude && exclude.test(h)),
+    );
+    if (index !== -1) return index;
+  }
+  return -1;
+}
 
 /** Raw cell text → normalised value, for the fields with a fixed vocabulary. */
 const VALUE_SYNONYMS = {
@@ -271,15 +309,12 @@ export function autoMapColumns(
       }
     }
   }
-  // Even an annotated 提交人（姓名） takes precedence over a contact.
-  // Leave saved mappings intact and ignore contact details such as 联系人电话.
+  // The submitter is chosen by rank, after every other field has been placed,
+  // so a 提交人 column always beats a contact and a contact never beats a
+  // responsible person. Saved mappings are left alone.
   if (!used.has("submitter")) {
-    const owner = keys.findIndex((k, i) => out[i] === undefined && k === "负责人");
-    const contact =
-      owner !== -1
-        ? owner
-        : keys.findIndex((k, i) => out[i] === undefined && /(?:负责人|联系人)(?:姓名)?$/.test(k));
-    if (contact !== -1) out[contact] = "submitter";
+    const column = submitterColumn(keys, (i) => out[i] === undefined);
+    if (column !== -1) out[column] = "submitter";
   }
   return out;
 }
