@@ -26,6 +26,7 @@ import {
   decision,
   devTeam,
   plusOne,
+  productLine,
   relatedRequirement,
   release,
   requestingTeam,
@@ -57,6 +58,7 @@ export interface ListFilters {
   tab: ListTab;
   status: Status[];
   teamId: string | null;
+  productLineId: string | null;
   devTeamId: string | null;
   priority: Priority | null;
   q: string;
@@ -89,6 +91,7 @@ export function parseListFilters(params: Params): ListFilters {
     tab: oneOf(first(params.tab), LIST_TABS, "all"),
     status: statuses,
     teamId: first(params.team) || null,
+    productLineId: first(params.product) || null,
     devTeamId: first(params.devTeam) || null,
     priority: (PRIORITIES as readonly string[]).includes(priority) ? (priority as Priority) : null,
     q: first(params.q).slice(0, 100),
@@ -143,6 +146,7 @@ function filterConditions(f: ListFilters): SQL[] {
   const conds: SQL[] = [];
   if (f.status.length) conds.push(inArray(requirement.status, f.status));
   if (f.teamId) conds.push(eq(requirement.teamId, f.teamId));
+  if (f.productLineId) conds.push(eq(requirement.productLineId, f.productLineId));
   if (f.priority) conds.push(sql`${effectivePriority} = ${f.priority}`);
   if (f.from) conds.push(sql`${requirement.expectedDate} >= ${f.from}`);
   if (f.to) conds.push(sql`${requirement.expectedDate} <= ${f.to}`);
@@ -158,6 +162,7 @@ function filterConditions(f: ListFilters): SQL[] {
       or(
         ilike(requirement.title, like),
         ilike(requestingTeam.name, like),
+        ilike(productLine.name, like),
         ...(seq !== null ? [eq(requirement.seq, seq)] : []),
       )!,
     );
@@ -201,11 +206,13 @@ export async function listRequirements(
         plusOneCount: requirement.plusOneCount,
         updatedAt: requirement.updatedAt,
         teamName: requestingTeam.name,
+        productLineName: productLine.name,
         submitterName: submitter.name,
         releaseName: release.name,
       })
       .from(requirement)
       .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
+      .leftJoin(productLine, eq(productLine.id, requirement.productLineId))
       .innerJoin(submitter, eq(submitter.id, requirement.submitterId))
       .leftJoin(release, eq(release.id, requirement.releaseId))
       .where(where)
@@ -216,6 +223,7 @@ export async function listRequirements(
       .select({ total: sql<number>`count(*)::int` })
       .from(requirement)
       .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
+      .leftJoin(productLine, eq(productLine.id, requirement.productLineId))
       .where(where),
     tabCounts(u),
   ]);
@@ -261,12 +269,14 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
     .select({
       r: requirement,
       teamName: requestingTeam.name,
+      productLineName: productLine.name,
       submitterName: submitter.name,
       submitterLogin: submitter.login,
       release: release,
     })
     .from(requirement)
     .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
+    .leftJoin(productLine, eq(productLine.id, requirement.productLineId))
     .innerJoin(submitter, eq(submitter.id, requirement.submitterId))
     .leftJoin(release, eq(release.id, requirement.releaseId))
     .where(eq(requirement.seq, seq));
@@ -353,6 +363,7 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
     ...row.r,
     code: requirementCode(row.r.seq),
     teamName: row.teamName,
+    productLineName: row.productLineName,
     submitterName: row.submitterName,
     submitterLogin: row.submitterLogin,
     release: row.release,
@@ -394,6 +405,13 @@ export async function listRequestingTeams() {
     .from(requestingTeam)
     .where(eq(requestingTeam.archived, false))
     .orderBy(requestingTeam.name);
+}
+
+export async function listProductLines() {
+  return db
+    .select({ id: productLine.id, name: productLine.name })
+    .from(productLine)
+    .orderBy(productLine.name);
 }
 
 export async function listDevTeams() {

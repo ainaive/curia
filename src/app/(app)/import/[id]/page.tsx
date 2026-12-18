@@ -82,10 +82,16 @@ function Steps({ current }: { current: 2 | 3 | 4 }) {
   );
 }
 
-function valueOptions(field: string, teams: { id: string; name: string }[]) {
+function valueOptions(
+  field: string,
+  teams: { id: string; name: string }[],
+  productLines: { id: string; name: string }[],
+) {
   switch (field) {
     case "team":
       return teams.map((t) => ({ value: t.id, label: t.name }));
+    case "productLine":
+      return productLines.map((p) => ({ value: p.id, label: p.name }));
     case "impact":
       return IMPACTS.map((v) => ({ value: v, label: IMPACT_LABEL[v] }));
     case "urgency":
@@ -161,7 +167,7 @@ function RowActions({ id, v }: { id: string; v: ValidatedRow }) {
       {v.errors.map((e) => (
         <div key={e.field + e.message} className="text-xs text-destructive">
           {e.message}
-          {e.field !== "team" && e.field !== "status" && (
+          {e.field !== "team" && e.field !== "productLine" && e.field !== "status" && (
             <ActionForm
               action={updateRowAction}
               resetOnSuccess={false}
@@ -378,26 +384,39 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
                   值映射：未识别的值，以及已保存的选择
                 </h3>
                 <div className="mt-3 flex flex-col gap-2">
-                  {valueRows.map(({ field, raw, value }) => (
-                    <label
+                  {valueRows.map(({ field, raw, value }, index) => (
+                    <div
                       key={`${field}:${raw}`}
                       className="flex flex-wrap items-center gap-2 text-sm"
                     >
-                      <span className="text-muted-foreground">{IMPORT_FIELD_LABEL[field]}</span>
-                      <b>「{raw}」</b>→
-                      <select
-                        name={`val:${field}:${encodeURIComponent(raw)}`}
-                        defaultValue={value}
-                        className={selectCls}
-                      >
-                        <option value="">请选择</option>
-                        {valueOptions(field, ctx.teams).map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                      <label className="flex flex-wrap items-center gap-2">
+                        <span className="text-muted-foreground">{IMPORT_FIELD_LABEL[field]}</span>
+                        <b>「{raw}」</b>→
+                        <select
+                          id={`val-${field}-${index}`}
+                          name={`val:${field}:${encodeURIComponent(raw)}`}
+                          defaultValue={value}
+                          className={selectCls}
+                        >
+                          <option value="">请选择</option>
+                          {valueOptions(field, ctx.teams, ctx.productLines).map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {isAdmin && field === "team" && (
+                        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <input
+                            type="checkbox"
+                            name={`alias:${encodeURIComponent(raw)}`}
+                            className="size-4 accent-primary"
+                          />
+                          保存为团队别名
+                        </label>
+                      )}
+                    </div>
                   ))}
                 </div>
               </div>

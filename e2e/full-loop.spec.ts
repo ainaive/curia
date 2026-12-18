@@ -1,8 +1,20 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { buildHistoryWorkbook, buildSampleWorkbook } from "../test/sample-import";
-import { closeIssue, fakeState, resetFakeAtomgit, signIn } from "./helpers";
+import { randomUUID } from "node:crypto";
+import {
+  buildHistoryWorkbook,
+  buildProductLineWorkbook,
+  buildSampleWorkbook,
+} from "../test/sample-import";
+import {
+  appearsWithin,
+  closeIssue,
+  fakeState,
+  resetFakeAtomgit,
+  signIn,
+  waitForHydratedForm,
+} from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -213,4 +225,156 @@ test("an admin imports historical rows and keeps saved status mappings", async (
 
   await expect(page.getByText("已导入 2 条需求")).toBeVisible();
   await expect(page.getByRole("link", { name: "去确认导入的需求" })).toHaveCount(0);
+});
+
+test("an admin creates a product line and reuses a team alias on import", async ({
+  browser,
+}, info) => {
+  const teamName = "openJiuwen";
+  const alias = "openjiuwen社区";
+  const productLine = "计算产品线";
+  // Withdrawn requirements stay searchable and feed duplicate detection, so
+  // a rerun's title must not score as similar to the old row. Detection starts
+  // at 0.3 and a long shared stem alone exceeds it, so the stem stays short.
+  const title = `别名 ${randomUUID()}`;
+  const file = path.join(info.outputDir, "产品线与团队别名.xlsx");
+  let requirementUrl = "";
+  await fs.mkdir(info.outputDir, { recursive: true });
+  await fs.writeFile(
+    file,
+    Buffer.from(await buildProductLineWorkbook({ title, team: alias, productLine })),
+  );
+
+  try {
+    const page = await signIn(browser, "admin");
+    await page.goto("/admin/teams");
+    await waitForHydratedForm(page.locator("form").filter({ has: page.locator("#new-team") }));
+    await page.locator("#new-team").fill(teamName);
+    await page.getByRole("button", { name: "新建团队" }).click();
+    const teamCard = page
+      .locator("section")
+      .filter({ has: page.locator(`input[name="name"][value="${teamName}"]`) });
+    await expect(teamCard).toBeVisible();
+    const aliasForm = teamCard.locator("form").filter({ has: page.locator('input[name="alias"]') });
+    await waitForHydratedForm(aliasForm);
+    await teamCard.locator('input[name="alias"]').fill(alias);
+    await teamCard.getByRole("button", { name: "添加别名" }).click();
+    await expect(teamCard.getByText(alias, { exact: true })).toBeVisible();
+
+    await page.goto("/admin/product-lines");
+    await waitForHydratedForm(
+      page.locator("form").filter({ has: page.locator("#new-product-line") }),
+    );
+    await page.locator("#new-product-line").fill(productLine);
+    await page.getByRole("button", { name: "新建产品线" }).click();
+    await expect(page.locator(`input[name="name"][value="${productLine}"]`)).toBeVisible();
+
+    await page.goto("/import");
+    await waitForHydratedForm(
+      page.locator("form").filter({ has: page.locator('input[type="file"]') }),
+    );
+    await page.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("button", { name: "上传并识别字段" }).click();
+    await expect(page).toHaveURL(/\/import\/[0-9a-f-]+$/);
+    await waitForHydratedForm(
+      page
+        .locator("form")
+        .filter({ has: page.getByRole("button", { name: "下一步：预览与校验" }) }),
+    );
+    await page.getByRole("button", { name: "下一步：预览与校验" }).click();
+    await page.getByRole("button", { name: "确认导入 1 条" }).click();
+    await expect(page.getByText("已导入 1 条需求")).toBeVisible();
+
+    await page.goto(`/requirements?q=${encodeURIComponent(title)}`);
+    await page.getByRole("link", { name: title }).click();
+    await expect(page.getByText(teamName).first()).toBeVisible();
+    await expect(page.getByText(productLine).first()).toBeVisible();
+    requirementUrl = page.url();
+  } finally {
+    // The imported requirement is visible to later specs: withdraw it. The
+    // team, alias and product line have no delete action by design and stay.
+    const page = await signIn(browser, "admin");
+    if (requirementUrl) {
+      await page.goto(requirementUrl);
+      const withdraw = page.getByRole("button", { name: "撤回" });
+      // A server reset between runs can already have removed it; otherwise
+      // the page streams in, so give the button time to appear before
+      // deciding it is absent.
+      if (await appearsWithin(withdraw)) {
+        await waitForHydratedForm(withdraw);
+        await withdraw.click();
+        await page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
+        await expect(page.getByText("已撤回").first()).toBeVisible();
+      }
+    }
+  }
+});
+
+test("an admin remembers a mapped team value as an alias", async ({ browser }, info) => {
+  const alias = "支付团队E2E";
+  const title = `记忆 ${randomUUID()}`;
+  const file = path.join(info.outputDir, "记住团队别名.xlsx");
+  let requirementUrl = "";
+  await fs.mkdir(info.outputDir, { recursive: true });
+  await fs.writeFile(
+    file,
+    Buffer.from(await buildHistoryWorkbook([["", "", alias, title, "", "", ""]])),
+  );
+
+  try {
+    const page = await signIn(browser, "admin");
+    await page.goto("/import");
+    await waitForHydratedForm(
+      page.locator("form").filter({ has: page.locator('input[type="file"]') }),
+    );
+    await page.locator('input[type="file"]').setInputFiles(file);
+    await page.getByRole("button", { name: "上传并识别字段" }).click();
+    await expect(page).toHaveURL(/\/import\/[0-9a-f-]+$/);
+    await waitForHydratedForm(
+      page
+        .locator("form")
+        .filter({ has: page.getByRole("button", { name: "下一步：预览与校验" }) }),
+    );
+    await page.locator('select[name^="val:team:"]').selectOption({ label: "支付中台" });
+    await page.locator('input[name^="alias:"]').check();
+    await page.getByRole("button", { name: "下一步：预览与校验" }).click();
+    await page.getByRole("button", { name: "确认导入 1 条" }).click();
+    await expect(page.getByText("已导入 1 条需求")).toBeVisible();
+    await page.goto(`/requirements?q=${encodeURIComponent(title)}`);
+    await page.getByRole("link", { name: title }).click();
+    await expect(page.getByText(title).first()).toBeVisible();
+    requirementUrl = page.url();
+
+    await page.goto("/admin/teams");
+    const teamCard = page
+      .locator("section")
+      .filter({ has: page.locator('input[name="name"][value="支付中台"]') });
+    await expect(teamCard.getByText(alias, { exact: true })).toBeVisible();
+  } finally {
+    // Withdraw the imported requirement and drop the alias, so later specs
+    // see 支付中台 with its seeded spellings only.
+    const page = await signIn(browser, "admin");
+    if (requirementUrl) {
+      await page.goto(requirementUrl);
+      const withdraw = page.getByRole("button", { name: "撤回" });
+      // A server reset between runs can already have removed it.
+      if (await appearsWithin(withdraw)) {
+        await waitForHydratedForm(withdraw);
+        await withdraw.click();
+        await page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
+        await expect(page.getByText("已撤回").first()).toBeVisible();
+      }
+    }
+
+    await page.goto("/admin/teams");
+    const removeAlias = page.getByRole("button", { name: `删除团队别名 ${alias}` });
+    const teamCard = page
+      .locator("section")
+      .filter({ has: page.locator('input[name="name"][value="支付中台"]') });
+    if (await appearsWithin(removeAlias)) {
+      await waitForHydratedForm(page.locator("form").filter({ has: removeAlias }));
+      await teamCard.getByRole("button", { name: `删除团队别名 ${alias}` }).click();
+      await expect(teamCard.getByText(alias, { exact: true })).toHaveCount(0);
+    }
+  }
 });

@@ -13,6 +13,7 @@ import {
 } from "@/db/schema";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import { clearDemoData, DEMO_TEAM_IDS, demoDataStatus, seedDemoData } from "./demo";
+import { addTeamAlias } from "./admin";
 import { actorFor } from "./actor";
 import { addAttachment, createRequirement, transitionRequirement } from "./requirements";
 
@@ -33,6 +34,13 @@ async function statusCounts() {
 }
 
 describe("seedDemoData", () => {
+  test("refuses a demo team name an alias already claims", async () => {
+    await addTeamAlias(w.admin, w.pay, "支付中台（演示）");
+    await expect(seedDemoData(w.admin)).rejects.toThrow("演示团队名称已被团队或别名占用");
+    // Nothing was written: the whole transaction rolled back.
+    expect((await demoDataStatus()).present).toBe(false);
+  });
+
   test("plays every status up to 已接受 through the real services", async () => {
     const { requirements } = await seedDemoData(w.admin);
     expect(requirements).toBe(17);

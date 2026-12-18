@@ -6,6 +6,7 @@ import {
   comment,
   notification,
   plusOne,
+  productLine,
   relatedRequirement,
   requirement,
   watcher,
@@ -69,6 +70,34 @@ describe("getAttachment", () => {
 
   test("returns null for an unknown id", async () => {
     expect(await getAttachment(crypto.randomUUID(), w.admin.id)).toBeNull();
+  });
+});
+
+describe("product lines", () => {
+  test("a requirement keeps its product line through list, filter, search and detail", async () => {
+    const [line] = await db.insert(productLine).values({ name: "计算产品线" }).returning();
+    const withLine = await createRequirement(
+      w.submitter,
+      requirementInput(w.pay, { productLineId: line.id }),
+      { submit: true },
+    );
+    await createRequirement(w.submitter, requirementInput(w.pay, { title: "没有产品线的需求" }), {
+      submit: true,
+    });
+    const filtered = await listRequirements(
+      w.outsider,
+      parseListFilters({ tab: "all", product: line.id }),
+    );
+    expect(filtered.rows.map((r) => r.code)).toEqual([withLine.code]);
+    expect(filtered.rows[0].productLineName).toBe("计算产品线");
+    const searched = await listRequirements(
+      w.outsider,
+      parseListFilters({ tab: "all", q: "计算产品线" }),
+    );
+    expect(searched.rows.map((r) => r.code)).toEqual([withLine.code]);
+    expect((await getRequirementByCode(withLine.code, w.outsider))?.productLineName).toBe(
+      "计算产品线",
+    );
   });
 });
 

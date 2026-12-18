@@ -21,6 +21,7 @@ export const IMPORT_FIELDS = [
   "titleFallback",
   "description",
   "team",
+  "productLine",
   "expectedDate",
   "value",
   "impact",
@@ -37,6 +38,7 @@ export const IMPORT_FIELD_LABEL: Record<ImportField, string> = {
   titleFallback: "标题备用列",
   description: "描述",
   team: "团队",
+  productLine: "产品线",
   expectedDate: "期望交付日期",
   value: "业务价值",
   impact: "影响范围",
@@ -71,6 +73,7 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
   titleFallback: ["驺吾需求名称", "备用标题", "标题备用"],
   description: ["需求描述", "详细说明", "描述", "说明", "详情", "背景", "description"],
   team: ["提出团队", "提出部门", "提出社区", "所属团队", "团队", "部门", "team"],
+  productLine: ["产品线", "所属产品线", "productline"],
   expectedDate: [
     "期望交付日期",
     "期望交付",
@@ -134,26 +137,33 @@ export function teamExactKey(name: string): string {
   return name.trim().normalize("NFKC").toLowerCase();
 }
 
-type TeamResolution = {
+type NameResolution = {
   id: string | null;
   reason: "mapped" | "exact" | "fuzzy" | "missing" | "ambiguous";
 };
 
-function makeTeamResolver(
-  teams: { id: string; name: string }[],
-  sourceNames: Iterable<string> = [],
-) {
-  const ids = new Set(teams.map((t) => t.id));
-  const exact = new Map<string, string[]>();
-  const fuzzy = new Map<string, string[]>();
-  const add = (map: Map<string, string[]>, name: string, id: string) => {
-    const list = map.get(name) ?? [];
-    list.push(id);
-    map.set(name, list);
+export interface NamedOption {
+  id: string;
+  name: string;
+  aliases?: string[];
+}
+
+function makeNameResolver(options: NamedOption[], sourceNames: Iterable<string> = []) {
+  const ids = new Set(options.map((t) => t.id));
+  const exact = new Map<string, Set<string>>();
+  const fuzzy = new Map<string, Set<string>>();
+  const add = (map: Map<string, Set<string>>, name: string, id: string) => {
+    const set = map.get(name) ?? new Set<string>();
+    set.add(id);
+    map.set(name, set);
   };
-  for (const t of teams) {
+  for (const t of options) {
     add(exact, teamExactKey(t.name), t.id);
     add(fuzzy, key(t.name), t.id);
+    for (const alias of t.aliases ?? []) {
+      add(exact, teamExactKey(alias), t.id);
+      add(fuzzy, key(alias), t.id);
+    }
   }
   // If two different source names fold to one key (C++ and C# both become
   // "c"), a single remaining team is not evidence that either belongs to it.
@@ -167,23 +177,25 @@ function makeTeamResolver(
     sourceKeys.set(folded, keys);
   }
   const fuzzyIsAmbiguous = (raw: string) => (sourceKeys.get(key(raw))?.size ?? 0) > 1;
-  const byName = (raw: string): TeamResolution => {
+  const byName = (raw: string): NameResolution => {
     const exactIds = exact.get(teamExactKey(raw));
     if (exactIds) {
-      return exactIds.length === 1
-        ? { id: exactIds[0], reason: "exact" }
-        : { id: null, reason: "ambiguous" };
+      const [id] = exactIds;
+      return exactIds.size === 1 ? { id, reason: "exact" } : { id: null, reason: "ambiguous" };
     }
+    const folded = key(raw);
+    // Punctuation-only values all fold to "", so they must never match each
+    // other through the fuzzy path. An exact alias (e.g. "-") still resolves.
+    if (folded === "") return { id: null, reason: "missing" };
     if (fuzzyIsAmbiguous(raw)) return { id: null, reason: "ambiguous" };
-    const fuzzyIds = fuzzy.get(key(raw));
+    const fuzzyIds = fuzzy.get(folded);
     if (fuzzyIds) {
-      return fuzzyIds.length === 1
-        ? { id: fuzzyIds[0], reason: "fuzzy" }
-        : { id: null, reason: "ambiguous" };
+      const [id] = fuzzyIds;
+      return fuzzyIds.size === 1 ? { id, reason: "fuzzy" } : { id: null, reason: "ambiguous" };
     }
     return { id: null, reason: "missing" };
   };
-  return (raw: string, mappedValue?: string): TeamResolution => {
+  return (raw: string, mappedValue?: string): NameResolution => {
     if (mappedValue !== undefined) {
       if (ids.has(mappedValue)) return { id: mappedValue, reason: "mapped" };
       const resolved = byName(mappedValue);
@@ -283,7 +295,8 @@ export function parseValue(raw: string): number | null {
 
 type Vocab = "impact" | "urgency" | "type";
 type VocabValue = { impact: Impact; urgency: Urgency; type: RequirementType };
-export type ValueMappingField = "team" | "status" | "impact" | "urgency" | "type" | "value";
+export type ValueMappingField =
+  "team" | "productLine" | "status" | "impact" | "urgency" | "type" | "value";
 const CANONICAL: Record<Vocab, readonly string[]> = {
   impact: IMPACTS,
   urgency: URGENCIES,
@@ -306,7 +319,8 @@ export function parseVocab<F extends Vocab>(field: F, raw: string): VocabValue[F
 export interface ImportContext {
   /** Team used when the sheet has no team column (the team chosen on upload). */
   defaultTeamId: string;
-  teams: { id: string; name: string }[];
+  teams: NamedOption[];
+  productLines: NamedOption[];
   /** Teams the importer may import for (liaisons: their own; admins: all). */
   allowedTeamIds: ReadonlySet<string>;
   users: { id: string; name: string; login: string | null }[];
@@ -335,6 +349,7 @@ export interface ValidatedRow {
     title: string;
     description: string;
     teamId: string | null;
+    productLineId: string | null;
     expectedDate: string | null;
     value: number;
     impact: Impact;
@@ -364,6 +379,80 @@ function cell(row: RowInput, mapping: ImportMappingInput, field: ImportField): s
   return (row.cells[Number(entry[0])] ?? "").trim();
 }
 
+export function teamSourceNames(rows: RowInput[], mapping: ImportMappingInput): string[] {
+  return rows
+    .map((row) => cell(row, mapping, "team"))
+    .filter((name): name is string => Boolean(name));
+}
+
+/**
+ * Drop stored team mappings the current names/aliases now resolve to the
+ * same team the entry names; those restate what the table already says. An
+ * entry that resolves to a different team is a manual choice and is kept:
+ * the alias table must not quietly reroute it. So is one that stays
+ * ambiguous. `sourceNames` must be the sheet's real team values: the
+ * ambiguity guard (C++ vs C#) only exists with the full source set.
+ *
+ * Comparing with the stored team matters after an alias is deleted. The
+ * value may then resolve uniquely to another team (A B against A_B once the
+ * alias A-B is gone), but the admin mapped it elsewhere on purpose, and the
+ * worksheet that made it ambiguous is no longer available to prove it.
+ */
+export function withoutResolvableTeamMappings(
+  values: ImportMappingInput["values"],
+  teams: NamedOption[],
+  sourceNames: Iterable<string>,
+): ImportMappingInput["values"] {
+  if (!values.team) return values;
+  const resolve = makeNameResolver(teams, sourceNames);
+  const team = Object.fromEntries(
+    Object.entries(values.team).filter(
+      ([raw, teamId]) => resolve(raw).id === null || resolve(raw).id !== teamId,
+    ),
+  );
+  return { ...values, team };
+}
+
+/** True when a stored team value is spelled by this alias (exact or punctuation-folded). */
+export function teamValueMatchesAlias(raw: string, alias: string): boolean {
+  if (teamExactKey(raw) === teamExactKey(alias)) return true;
+  // Punctuation-only values fold to "" and never match through folding.
+  const folded = key(raw);
+  return folded !== "" && folded === key(alias);
+}
+
+/**
+ * The stored team mappings an alias change makes stale. A mapping goes only
+ * when the change is what made its value resolvable: the raw value is spelled
+ * like a changed alias, does not resolve to one team without the changed
+ * aliases, and afterwards resolves to one team other than the stored one.
+ *
+ * Resolving a stored value alone cannot see the other spellings in the real
+ * worksheet, so a value the sheet keeps ambiguous (QA-Test and QA Test fold
+ * alike) may look unique against the table. A value that only resolves thanks
+ * to a changed alias, or that resolves without them, is therefore kept: the
+ * first was ambiguous for the sheet all along, the second never needed the
+ * alias. So are ones that stay ambiguous or resolve to nothing afterwards.
+ */
+export function staleTeamMappings(
+  stored: Record<string, string>,
+  teamsWithoutChanged: NamedOption[],
+  teamsAfter: NamedOption[],
+  changedAliases: string[],
+): string[] {
+  const resolveWithoutChanged = makeNameResolver(teamsWithoutChanged);
+  const resolveAfter = makeNameResolver(teamsAfter);
+  return Object.entries(stored)
+    .filter(
+      ([raw, teamId]) =>
+        changedAliases.some((alias) => teamValueMatchesAlias(raw, alias)) &&
+        resolveWithoutChanged(raw).id === null &&
+        resolveAfter(raw).id !== null &&
+        resolveAfter(raw).id !== teamId,
+    )
+    .map(([raw]) => raw);
+}
+
 function titleOf(row: RowInput, mapping: ImportMappingInput): string {
   return cell(row, mapping, "title") || cell(row, mapping, "titleFallback") || "";
 }
@@ -389,10 +478,11 @@ export function validateRows(
   ctx: ImportContext,
   headers: string[] = [],
 ): ValidatedRow[] {
-  const sourceTeamNames = rows
-    .map((row) => cell(row, mapping, "team"))
+  const resolveTeam = makeNameResolver(ctx.teams, teamSourceNames(rows, mapping));
+  const sourceProductLineNames = rows
+    .map((row) => cell(row, mapping, "productLine"))
     .filter((name): name is string => Boolean(name));
-  const resolveTeam = makeTeamResolver(ctx.teams, sourceTeamNames);
+  const resolveProductLine = makeNameResolver(ctx.productLines, sourceProductLineNames);
 
   const validated = rows.map((row): ValidatedRow => {
     const errors: ValidatedRow["errors"] = [];
@@ -417,6 +507,24 @@ export function validateRows(
       }
     }
     if (teamId && !ctx.allowedTeamIds.has(teamId)) err("team", "你无权为该团队导入需求");
+
+    const productLineRaw = cell(row, mapping, "productLine");
+    let productLineId: string | null = null;
+    if (productLineRaw) {
+      const resolved = resolveProductLine(
+        productLineRaw,
+        mapping.values.productLine?.[productLineRaw],
+      );
+      productLineId = resolved.id;
+      if (!productLineId) {
+        err(
+          "productLine",
+          resolved.reason === "ambiguous"
+            ? `产品线「${productLineRaw}」无法唯一匹配，请做值映射`
+            : `产品线「${productLineRaw}」无法识别`,
+        );
+      }
+    }
 
     const dateRaw = cell(row, mapping, "expectedDate") ?? "";
     const expectedDate = dateRaw ? parseDate(dateRaw) : null;
@@ -493,6 +601,7 @@ export function validateRows(
         title,
         description,
         teamId,
+        productLineId,
         expectedDate,
         value: value ?? DEFAULTS.value,
         impact,
@@ -562,14 +671,18 @@ export function orphanedMerges(validated: ValidatedRow[]): [number, number | nul
 export function unrecognisedValues(
   rows: RowInput[],
   mapping: ImportMappingInput,
-  ctx: Pick<ImportContext, "teams">,
+  ctx: Pick<ImportContext, "teams" | "productLines">,
 ): Partial<Record<ValueMappingField, string[]>> {
   const out: Partial<Record<ValueMappingField, string[]>> = {};
   const sourceTeamNames = rows
     .map((row) => cell({ ...row, overrides: undefined }, mapping, "team"))
     .filter((name): name is string => Boolean(name));
-  const resolveTeam = makeTeamResolver(ctx.teams, sourceTeamNames);
-  const fields = ["team", "impact", "urgency", "type", "value", "status"] as const;
+  const resolveTeam = makeNameResolver(ctx.teams, sourceTeamNames);
+  const sourceProductLineNames = rows
+    .map((row) => cell({ ...row, overrides: undefined }, mapping, "productLine"))
+    .filter((name): name is string => Boolean(name));
+  const resolveProductLine = makeNameResolver(ctx.productLines, sourceProductLineNames);
+  const fields = ["team", "productLine", "impact", "urgency", "type", "value", "status"] as const;
   for (const field of fields) {
     const values = new Set<string>();
     for (const row of rows) {
@@ -578,6 +691,11 @@ export function unrecognisedValues(
       if (field === "status") {
         const target = mapping.values.status?.[raw];
         if (!target || !IMPORT_TARGET_STATUS_SET.has(target)) values.add(raw);
+        continue;
+      }
+      if (field === "productLine") {
+        const resolved = resolveProductLine(raw, mapping.values.productLine?.[raw]);
+        if (!resolved.id) values.add(raw);
         continue;
       }
       const v = mapped(mapping, field, raw);
@@ -607,12 +725,13 @@ export interface ValueMappingRow {
 export function valueMappingRows(
   rows: RowInput[],
   mapping: ImportMappingInput,
-  ctx: Pick<ImportContext, "teams">,
+  ctx: Pick<ImportContext, "teams" | "productLines">,
 ): ValueMappingRow[] {
   const out: ValueMappingRow[] = [];
   const seen = new Set<string>();
   const fields = new Set<ValueMappingField>([
     "team",
+    "productLine",
     "status",
     "impact",
     "urgency",

@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import type { ActionResult } from "@/components/curia/action-form";
 import { IMPORT_FIELDS, type ImportField, type ImportMappingInput } from "@/domain/import";
 import { requireAdmin, requireUser } from "@/lib/auth/session";
-import { ServiceError } from "@/server/actor";
+import { ServiceError, userIsAdmin } from "@/server/actor";
 import { createRequestingTeams } from "@/server/admin";
 import { commitImport, updateMapping, updateRow } from "@/server/import";
 
@@ -23,8 +23,12 @@ export async function saveMappingAction(_: ActionResult, form: FormData): Promis
   const id = String(form.get("id"));
   const mapping: ImportMappingInput = { columns: {}, values: {} };
   const used = new Set<ImportField>();
+  const aliasValues: string[] = [];
   for (const [name, raw] of form.entries()) {
     const value = String(raw);
+    if (name.startsWith("alias:") && value) {
+      aliasValues.push(decodeURIComponent(name.slice(6)));
+    }
     if (name.startsWith("col:") && isField(value)) {
       if (value !== "externalRefs") {
         if (used.has(value)) return { ok: false, message: "每个 Curia 字段只能对应一列" };
@@ -40,13 +44,34 @@ export async function saveMappingAction(_: ActionResult, form: FormData): Promis
     }
   }
   if (!used.has("title")) return { ok: false, message: "请为「标题」选择一列" };
+  if (aliasValues.length > 0 && !userIsAdmin(user)) {
+    return { ok: false, message: "只有管理员可以保存团队别名" };
+  }
+  let aliasEntries: { teamId: string; alias: string }[] = [];
+  let createdAliases = 0;
   try {
-    await updateMapping(user, id, mapping, form.get("saveTemplate") === "on");
+    aliasEntries = aliasValues.map((alias) => {
+      const teamId = mapping.values.team?.[alias];
+      if (!teamId) throw new ServiceError(`请先为团队值「${alias}」选择团队`);
+      return { teamId, alias };
+    });
+    createdAliases = await updateMapping(
+      user,
+      id,
+      mapping,
+      form.get("saveTemplate") === "on",
+      aliasEntries,
+    );
   } catch (error) {
     return fail(error);
   }
   revalidatePath(`/import/${id}`);
-  return { ok: true, message: "已应用字段映射" };
+  revalidatePath("/", "layout");
+  return {
+    ok: true,
+    message:
+      createdAliases > 0 ? `已应用字段映射，并记住 ${createdAliases} 个团队别名` : "已应用字段映射",
+  };
 }
 
 export async function createImportTeamsAction(

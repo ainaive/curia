@@ -426,6 +426,8 @@ export default async function RequirementDetailPage(props: PageProps<"/requireme
                 <dd>{r.submitterName}</dd>
                 <dt className="text-muted-foreground">所属团队</dt>
                 <dd>{r.teamName}</dd>
+                <dt className="text-muted-foreground">产品线</dt>
+                <dd>{r.productLineName ?? "—"}</dd>
                 <dt className="text-muted-foreground">接口人</dt>
                 <dd>{r.liaisons.map((l) => l.name).join("、") || "—"}</dd>
                 <dt className="text-muted-foreground">期望交付</dt>

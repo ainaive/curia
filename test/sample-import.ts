@@ -88,3 +88,15 @@ export async function buildHistoryWorkbook(rows = HISTORY_ROWS): Promise<ArrayBu
   });
   return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }
+
+export async function buildProductLineWorkbook({
+  title = "产品线导入能力",
+  team = "支付中台",
+  productLine = "计算产品线",
+}: { title?: string; team?: string; productLine?: string } = {}): Promise<ArrayBuffer> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("需求表");
+  ws.addRow(["邮件名称", "提出社区", "产品线"]);
+  ws.addRow([title, team, productLine]);
+  return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+}

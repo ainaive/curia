@@ -43,6 +43,7 @@ function sectionsFor(user: CurrentUser, unread: number): NavSection[] {
     title: "管理",
     items: [
       { href: "/admin/teams", label: "团队与接口人", icon: "teams" },
+      { href: "/admin/product-lines", label: "产品线", icon: "productLines" },
       { href: "/admin/dev-teams", label: "开发团队", icon: "devTeams" },
       { href: "/admin/users", label: "用户与角色", icon: "users" },
       { href: "/admin/settings", label: "系统设置", icon: "settings" },

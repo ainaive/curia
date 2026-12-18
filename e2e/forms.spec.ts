@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signIn } from "./helpers";
+import { signIn, waitForHydratedForm } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -25,4 +25,29 @@ test("a submission before hydration still posts to the server action", async ({ 
   expect(new URL(page.url()).search).toBe("");
   await expect(page.getByLabel("需求标题")).toHaveValue("未水合提交不泄露标题");
   await expect(page.getByLabel("需求描述")).toHaveValue("未水合提交保留描述");
+});
+
+test("an ActionForm keeps input typed before hydration", async ({ browser }) => {
+  const signedIn = await signIn(browser, "admin");
+  const state = await signedIn.context().storageState();
+  const ctx = await browser.newContext({ storageState: state });
+  const page = await ctx.newPage();
+  // Hold the JavaScript back until the form has been filled in, so hydration
+  // happens after typing instead of the test racing it.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await ctx.route(/\.js(\?.*)?$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+
+  await page.goto("/admin/product-lines", { waitUntil: "domcontentloaded" });
+  await page.locator("#new-product-line").fill("EarlyProduct");
+  release();
+  await waitForHydratedForm(
+    page.locator("form").filter({ has: page.locator("#new-product-line") }),
+  );
+  await expect(page.locator("#new-product-line")).toHaveValue("EarlyProduct");
 });

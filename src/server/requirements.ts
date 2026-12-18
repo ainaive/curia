@@ -13,6 +13,7 @@ import {
   comment,
   decision,
   plusOne,
+  productLine,
   release,
   requirement,
   requirementEvent,
@@ -80,6 +81,16 @@ function assertTeamAllowed(user: ServiceUser, teamId: string) {
   }
 }
 
+/** A requirement may name a product line, but only one that exists. */
+async function assertProductLine(tx: Executor, productLineId: string | undefined) {
+  if (!productLineId) return;
+  const [row] = await tx
+    .select({ id: productLine.id })
+    .from(productLine)
+    .where(eq(productLine.id, productLineId));
+  if (!row) throw new ServiceError("产品线不存在");
+}
+
 function scoreFields(input: Pick<RequirementInput, "value" | "impact" | "urgency">) {
   const { score, priority } = suggestPriority(input);
   return { suggestedScore: score, suggestedPriority: priority };
@@ -101,6 +112,7 @@ export async function createRequirement(
 ): Promise<{ id: string; code: string; status: RequirementRow["status"] }> {
   assertTeamAllowed(user, input.teamId);
   return db.transaction(async (tx) => {
+    await assertProductLine(tx, input.productLineId);
     const [row] = await tx
       .insert(requirement)
       .values({
@@ -117,6 +129,7 @@ export async function createRequirement(
         submitterId: user.id,
         onBehalfOf: onBehalfOf ?? null,
         teamId: input.teamId,
+        productLineId: input.productLineId ?? null,
         expectedDate: input.expectedDate ?? null,
       })
       .returning();
@@ -148,8 +161,18 @@ export async function updateRequirement(user: ServiceUser, id: string, input: Re
       throw new ServiceError("当前状态下你不能编辑此需求");
     }
     if (input.teamId !== row.teamId) assertTeamAllowed(user, input.teamId);
+    await assertProductLine(tx, input.productLineId);
     const changed = (
-      ["title", "descriptionMd", "type", "expectedDate", "value", "impact", "urgency"] as const
+      [
+        "title",
+        "descriptionMd",
+        "type",
+        "productLineId",
+        "expectedDate",
+        "value",
+        "impact",
+        "urgency",
+      ] as const
     ).filter((k) => String(row[k] ?? "") !== String(input[k] ?? ""));
     await tx
       .update(requirement)
@@ -164,6 +187,7 @@ export async function updateRequirement(user: ServiceUser, id: string, input: Re
         urgencyReason: input.urgencyReason ?? null,
         ...scoreFields(input),
         teamId: input.teamId,
+        productLineId: input.productLineId ?? null,
         expectedDate: input.expectedDate ?? null,
       })
       .where(eq(requirement.id, id));

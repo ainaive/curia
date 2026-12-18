@@ -1,4 +1,4 @@
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 
 export const FAKE_URL = "http://localhost:4110";
 
@@ -30,4 +30,23 @@ export async function closeIssue(repo: string, number: number) {
     body: JSON.stringify({ state: "closed" }),
   });
   expect(res.ok).toBe(true);
+}
+
+/** Wait for a form or dialog trigger to hydrate (each marks itself once React runs). */
+export async function waitForHydratedForm(form: Locator): Promise<void> {
+  await expect(form).toHaveAttribute("data-hydrated", "true");
+}
+
+/**
+ * Waits briefly for an element that cleanup may or may not find (a server
+ * reset can remove it), returning whether it turned up. Unlike isVisible(),
+ * this lets a streaming page finish rendering before concluding it is absent.
+ */
+export async function appearsWithin(locator: Locator, timeout = 5_000): Promise<boolean> {
+  try {
+    await expect(locator).toBeVisible({ timeout });
+    return true;
+  } catch {
+    return false;
+  }
 }

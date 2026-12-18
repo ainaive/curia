@@ -22,6 +22,7 @@ export function listHref(f: ListFilters, patch: Partial<Record<string, string | 
     tab: f.tab === "all" ? null : f.tab,
     status: f.status.join(",") || null,
     team: f.teamId,
+    product: f.productLineId,
     devTeam: f.devTeamId,
     priority: f.priority,
     q: f.q || null,
@@ -75,10 +76,12 @@ const selectCls =
 export function FilterBar({
   filters,
   teams,
+  productLines,
   devTeams,
 }: {
   filters: ListFilters;
   teams: { id: string; name: string }[];
+  productLines: { id: string; name: string }[];
   devTeams: { id: string; name: string }[];
 }) {
   return (
@@ -109,6 +112,22 @@ export function FilterBar({
         {teams.map((t) => (
           <option key={t.id} value={t.id}>
             {t.name}
+          </option>
+        ))}
+      </select>
+      <label className="sr-only" htmlFor="f-product">
+        产品线
+      </label>
+      <select
+        id="f-product"
+        name="product"
+        defaultValue={filters.productLineId ?? ""}
+        className={selectCls}
+      >
+        <option value="">产品线：全部</option>
+        {productLines.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
           </option>
         ))}
       </select>
@@ -212,7 +231,7 @@ export function RequirementTable({ rows, selectable }: { rows: ListRow[]; select
   }
   return (
     <div className="overflow-x-auto rounded-xl border bg-card">
-      <table className="w-full min-w-[960px] border-separate border-spacing-0 text-sm">
+      <table className="w-full min-w-[1040px] border-separate border-spacing-0 text-sm">
         <thead>
           <tr className="[&>th]:border-b [&>th]:bg-subtle [&>th]:px-3 [&>th]:py-2.5 [&>th]:text-left [&>th]:text-xs [&>th]:font-medium [&>th]:whitespace-nowrap [&>th]:text-muted-foreground">
             {selectable && (
@@ -223,6 +242,7 @@ export function RequirementTable({ rows, selectable }: { rows: ListRow[]; select
             <th className={cn(!selectable && "!pl-5")}>编号</th>
             <th>需求标题</th>
             <th>团队</th>
+            <th>产品线</th>
             <th>状态</th>
             <th>优先级</th>
             <th>期望交付</th>
@@ -265,6 +285,7 @@ export function RequirementTable({ rows, selectable }: { rows: ListRow[]; select
                 </Link>
               </td>
               <td className="whitespace-nowrap">{row.teamName}</td>
+              <td className="whitespace-nowrap">{row.productLineName ?? "—"}</td>
               <td>
                 <StatusChip status={row.status} />
               </td>

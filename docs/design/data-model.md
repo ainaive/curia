@@ -11,6 +11,8 @@ erDiagram
   user ||--o{ team_member : "belongs to"
   requesting_team ||--o{ team_member : has
   requesting_team ||--o{ requirement : owns
+  requesting_team ||--o{ requesting_team_alias : "import aliases"
+  product_line |o--o{ requirement : classifies
   user ||--o{ requirement : submits
   release |o--o{ requirement : "scheduled into"
   requirement ||--o{ requirement_event : history
@@ -37,6 +39,8 @@ erDiagram
 | `user`                               | better-auth user plus `login` and `atomgit_id` (both unique, filled from AtomGit) and `roles text[]` (`admin`, `rat`, `rat_chair`)                                                                       |
 | `session`, `account`, `verification` | better-auth. Sessions live in Postgres for 14 days and are refreshed daily                                                                                                                               |
 | `requesting_team`                    | A team that raises requirements (提出团队). Unique `name`; has an `archived` flag, but no UI sets it yet                                                                                                 |
+| `requesting_team_alias`              | Alternative spellings of a requesting team used by Excel import: `team_id`, `alias`, and a case/width-normalised `alias_key` (unique). Names and aliases share one uniqueness namespace                  |
+| `product_line`                       | Admin-managed requirement product line: unique `name`. Requirements reference it optionally; it is not inherited from the requesting team                                                                |
 | `team_member`                        | Membership, keyed by `(team_id, user_id)`. The per-team `is_liaison` flag is what makes someone a 接口人; there is no separate role for it                                                               |
 | `dev_team`                           | A team that builds AtomGit (开发团队): `repo_owner/repo_name` for its issues and `capacity_per_release` in person-weeks (default 10). `archived` hides it from scheduling, load and webhook registration |
 
@@ -60,9 +64,9 @@ The `requirement` row holds:
 
 - **Identity:** `seq`, an identity column behind the public code (`requirementCode()` →
   `CUR-0042`).
-- **Content:** `title`, `description_md`, `type`, `modules[]`, `expected_date`, and `external_refs`
-  (imported references such as 驺吾编号, RR单 or a source issue link, each with its label, raw
-  value and optional Excel hyperlink).
+- **Content:** `title`, `description_md`, `type`, `modules[]`, `product_line_id`, `expected_date`,
+  and `external_refs` (imported references such as 驺吾编号, RR单 or a source issue link, each
+  with its label, raw value and optional Excel hyperlink).
 - **Scoring inputs:** `value` (1–5), `impact`, `urgency` and `urgency_reason`, plus the
   computed `suggested_score` and `suggested_priority`.
 - **RAT outcome:** `confirmed_priority`, `deferred_until`, `duplicate_of_id`, `appeal_used`.

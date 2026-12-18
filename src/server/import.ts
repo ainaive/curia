@@ -16,7 +16,9 @@ import {
   importJob,
   mappingTemplate,
   plusOne,
+  productLine,
   requestingTeam,
+  requestingTeamAlias,
   requirement,
   requirementEvent,
   user,
@@ -25,7 +27,9 @@ import {
 import {
   autoMapColumns,
   orphanedMerges,
+  teamSourceNames,
   validateRows,
+  withoutResolvableTeamMappings,
   type ImportContext,
   type ImportField,
   type ImportMappingInput,
@@ -34,6 +38,8 @@ import {
 } from "@/domain/import";
 import { requirementCode, type ExternalRef } from "@/domain/model";
 import { suggestPriority } from "@/domain/priority";
+import { addTeamAliasesInTransaction, lockTeamNames } from "./admin";
+import { isGeneratedTemplateHelperSheet } from "./excel";
 import { ServiceError, userIsAdmin, type ServiceUser } from "./actor";
 import { liaisonIds, notify } from "./notify";
 
@@ -114,6 +120,7 @@ export async function parseWorkbook(
   }
   const sheetNames = wb.worksheets.map((ws) => ws.name);
   for (const ws of wb.worksheets) {
+    if (ws.state !== "visible") continue;
     const lines: RowInput[] = [];
     ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
       const cells: string[] = [];
@@ -129,6 +136,9 @@ export async function parseWorkbook(
     });
     if (lines.length < 2) continue;
     const [head, ...data] = lines;
+    // A sheet sharing a helper's name is skipped only with the generated
+    // structure, so third-party sheets named 说明 or 选项 still import.
+    if (isGeneratedTemplateHelperSheet(ws.name, head.cells)) continue;
     if (data.length > MAX_IMPORT_ROWS) {
       throw new ServiceError(`单次最多导入 ${MAX_IMPORT_ROWS} 行，当前 ${data.length} 行`);
     }
@@ -178,7 +188,13 @@ export async function createImportJob(
   u: ServiceUser,
   { teamId, fileName, sheet }: { teamId: string; fileName: string; sheet: ParsedSheet },
 ) {
-  const teams = await db.select({ id: requestingTeam.id }).from(requestingTeam);
+  const [teams, aliases, [template]] = await Promise.all([
+    db.select({ id: requestingTeam.id, name: requestingTeam.name }).from(requestingTeam),
+    db
+      .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
+      .from(requestingTeamAlias),
+    db.select().from(mappingTemplate).where(eq(mappingTemplate.teamId, teamId)),
+  ]);
   if (
     !allowedTeamIds(
       u,
@@ -187,13 +203,18 @@ export async function createImportJob(
   ) {
     throw new ServiceError("只有该团队的接口人或管理员可以导入");
   }
-  const [template] = await db
-    .select()
-    .from(mappingTemplate)
-    .where(eq(mappingTemplate.teamId, teamId));
+  const teamOptions = teams.map((t) => ({
+    ...t,
+    aliases: aliases.filter((a) => a.teamId === t.id).map((a) => a.alias),
+  }));
+  const columns = autoMapColumns(sheet.header, template?.headers);
   const initial: ImportMappingInput = {
-    columns: autoMapColumns(sheet.header, template?.headers),
-    values: template?.values ?? {},
+    columns,
+    values: withoutResolvableTeamMappings(
+      template?.values ?? {},
+      teamOptions,
+      teamSourceNames(sheet.rows, { columns, values: {} }),
+    ),
   };
   const mapping = userIsAdmin(u) ? initial : withoutStatus(initial);
   const [job] = await db
@@ -213,8 +234,12 @@ export async function createImportJob(
 }
 
 async function context(u: ServiceUser, defaultTeamId: string): Promise<ImportContext> {
-  const [teams, users, existing] = await Promise.all([
+  const [teams, aliases, productLines, users, existing] = await Promise.all([
     db.select({ id: requestingTeam.id, name: requestingTeam.name }).from(requestingTeam),
+    db
+      .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
+      .from(requestingTeamAlias),
+    db.select({ id: productLine.id, name: productLine.name }).from(productLine),
     db.select({ id: user.id, name: user.name, login: user.login }).from(user),
     db
       .select({
@@ -228,7 +253,11 @@ async function context(u: ServiceUser, defaultTeamId: string): Promise<ImportCon
   ]);
   return {
     defaultTeamId,
-    teams,
+    teams: teams.map((t) => ({
+      ...t,
+      aliases: aliases.filter((a) => a.teamId === t.id).map((a) => a.alias),
+    })),
+    productLines,
     allowedTeamIds: allowedTeamIds(
       u,
       teams.map((t) => t.id),
@@ -262,13 +291,18 @@ export async function updateMapping(
   id: string,
   mapping: ImportMappingInput,
   saveTemplate: boolean,
+  aliases: { teamId: string; alias: string }[] = [],
 ) {
   assertHistoricalImport(u, mapping);
+  if (aliases.length > 0 && !userIsAdmin(u)) {
+    throw new ServiceError("只有管理员可以保存团队别名");
+  }
   // Locked, like updateRow: both rewrite the job's JSON, and without the lock
   // one save could overwrite the other's change with an older copy.
-  const job = await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const job = await loadJob(u, id, tx, true);
     if (job.status === "done") throw new ServiceError("该导入已完成");
+    if (saveTemplate) await lockTeamNames(tx);
     // A different column layout can change which rows are duplicates of
     // which, so a saved merge or +1 could silently apply to another row or
     // requirement. Those rows go back to needing a decision.
@@ -280,23 +314,42 @@ export async function updateMapping(
       .update(importJob)
       .set({ mapping, status: "review", ...(remapped ? { rows } : {}) })
       .where(eq(importJob.id, id));
-    return job;
-  });
-  if (saveTemplate) {
-    const templateMapping = withoutStatus(mapping);
-    const headers: Record<string, ImportField> = {};
-    for (const [i, field] of Object.entries(templateMapping.columns)) {
-      const h = job.header[Number(i)];
-      if (h) headers[h] = field;
+    const created =
+      aliases.length > 0 ? (await addTeamAliasesInTransaction(tx, aliases)).created.length : 0;
+    if (saveTemplate) {
+      const templateMapping = withoutStatus(mapping);
+      // A transaction has one connection: read sequentially rather than
+      // racing two queries on the same client.
+      const teamRows = await tx
+        .select({ id: requestingTeam.id, name: requestingTeam.name })
+        .from(requestingTeam);
+      const aliasRows = await tx
+        .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
+        .from(requestingTeamAlias);
+      const teamOptions = teamRows.map((t) => ({
+        ...t,
+        aliases: aliasRows.filter((a) => a.teamId === t.id).map((a) => a.alias),
+      }));
+      const values = withoutResolvableTeamMappings(
+        templateMapping.values,
+        teamOptions,
+        teamSourceNames(job.rows, mapping),
+      );
+      const headers: Record<string, ImportField> = {};
+      for (const [i, field] of Object.entries(templateMapping.columns)) {
+        const h = job.header[Number(i)];
+        if (h) headers[h] = field;
+      }
+      await tx
+        .insert(mappingTemplate)
+        .values({ teamId: job.teamId, headers, values, updatedById: u.id })
+        .onConflictDoUpdate({
+          target: mappingTemplate.teamId,
+          set: { headers, values, updatedById: u.id },
+        });
     }
-    await db
-      .insert(mappingTemplate)
-      .values({ teamId: job.teamId, headers, values: templateMapping.values, updatedById: u.id })
-      .onConflictDoUpdate({
-        target: mappingTemplate.teamId,
-        set: { headers, values: templateMapping.values, updatedById: u.id },
-      });
-  }
+    return created;
+  });
 }
 
 export async function updateRow(
@@ -393,6 +446,7 @@ export async function commitImport(u: ServiceUser, id: string) {
             submitterId,
             onBehalfOf: v.values.submitterId ? null : v.values.submitterText,
             teamId: v.values.teamId!,
+            productLineId: v.values.productLineId,
             expectedDate: v.values.expectedDate,
             externalRefs,
             submittedAt: new Date(),

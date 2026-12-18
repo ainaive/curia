@@ -6,9 +6,11 @@ import { Button } from "@/components/ui/button";
 import { requireAdmin } from "@/lib/auth/session";
 import { teamsWithMembers } from "@/server/planning-queries";
 import {
+  addTeamAliasAction,
   addMemberAction,
   createTeamAction,
   removeMemberAction,
+  removeTeamAliasAction,
   renameTeamAction,
   toggleLiaisonAction,
 } from "../actions";
@@ -32,7 +34,7 @@ export default async function TeamsPage() {
       <PageBody>
         <PageTitle
           title="团队与接口人"
-          description="提出需求的团队及其成员。接口人负责确认或退回本团队提交的需求。成员需先用 AtomGit 登录一次 Curia。"
+          description="提出需求的团队及其成员。接口人负责确认或退回本团队提交的需求。团队别名用于 Excel 导入时识别同一团队的其他写法。成员需先用 AtomGit 登录一次 Curia。"
           actions={
             <ActionForm action={createTeamAction} className="flex gap-2">
               <label className="sr-only" htmlFor="new-team">
@@ -67,6 +69,49 @@ export default async function TeamsPage() {
                   重命名
                 </Button>
               </ActionForm>
+              <div className="mt-3 flex flex-col gap-2 border-t pt-3">
+                <div className="text-xs font-medium text-muted-foreground">导入别名</div>
+                {t.aliases.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {t.aliases.map((a) => (
+                      <ActionForm
+                        key={a.id}
+                        action={removeTeamAliasAction}
+                        resetOnSuccess={false}
+                        className="inline-flex items-center gap-1.5 rounded bg-subtle px-2 py-1 text-xs"
+                      >
+                        <input type="hidden" name="id" value={a.id} />
+                        <span>{a.alias}</span>
+                        <button
+                          type="submit"
+                          aria-label={`删除团队别名 ${a.alias}`}
+                          className="text-muted-foreground hover:text-destructive"
+                        >
+                          ×
+                        </button>
+                      </ActionForm>
+                    ))}
+                  </div>
+                )}
+                <ActionForm
+                  action={addTeamAliasAction}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <input type="hidden" name="teamId" value={t.id} />
+                  <label className="sr-only" htmlFor={`alias-${t.id}`}>
+                    团队别名
+                  </label>
+                  <input
+                    id={`alias-${t.id}`}
+                    name="alias"
+                    placeholder="例如 openjiuwen社区"
+                    className={inputCls}
+                  />
+                  <Button type="submit" variant="outline" size="sm" className="h-9">
+                    添加别名
+                  </Button>
+                </ActionForm>
+              </div>
               <ul className="mt-3 flex flex-col gap-2">
                 {t.members.map((m) => (
                   <li key={m.userId} className="flex items-center gap-2 text-sm">

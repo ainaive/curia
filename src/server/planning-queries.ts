@@ -9,6 +9,7 @@ import {
   job,
   release,
   requestingTeam,
+  requestingTeamAlias,
   requirement,
   teamMember,
   user,
@@ -166,7 +167,7 @@ export async function acceptedPool() {
 }
 
 export async function teamsWithMembers() {
-  const [teams, members] = await Promise.all([
+  const [teams, members, aliases] = await Promise.all([
     db.select().from(requestingTeam).orderBy(requestingTeam.name),
     db
       .select({
@@ -179,8 +180,20 @@ export async function teamsWithMembers() {
       .from(teamMember)
       .innerJoin(user, eq(user.id, teamMember.userId))
       .orderBy(desc(teamMember.isLiaison), user.name),
+    db
+      .select({
+        id: requestingTeamAlias.id,
+        teamId: requestingTeamAlias.teamId,
+        alias: requestingTeamAlias.alias,
+      })
+      .from(requestingTeamAlias)
+      .orderBy(requestingTeamAlias.alias),
   ]);
-  return teams.map((t) => ({ ...t, members: members.filter((m) => m.teamId === t.id) }));
+  return teams.map((t) => ({
+    ...t,
+    members: members.filter((m) => m.teamId === t.id),
+    aliases: aliases.filter((a) => a.teamId === t.id),
+  }));
 }
 
 export async function usersWithTeams() {
