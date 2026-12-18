@@ -248,6 +248,19 @@ describe("editing", () => {
     ).rejects.toThrow("当前状态下你不能编辑此需求");
   });
 
+  test("changing only the community is recorded in the edit history", async () => {
+    // Moving a requirement changes its product line and its liaisons, so the
+    // edit must not look empty.
+    const { id } = await createRequirement(w.outsider, requirementInput(w.fe), { submit: true });
+    await updateRequirement(w.rat, id, requirementInput(w.pay));
+    const edits = await db
+      .select({ data: requirementEvent.data })
+      .from(requirementEvent)
+      .where(eq(requirementEvent.requirementId, id));
+    const edit = edits.find((e) => (e.data as { fields?: string[] })?.fields);
+    expect((edit?.data as { fields?: string[] })?.fields).toContain("communityId");
+  });
+
   test("moving a requirement awaiting confirmation asks the new team's liaisons", async () => {
     const { id } = await createRequirement(w.outsider, requirementInput(w.fe), { submit: true });
     await updateRequirement(w.rat, id, requirementInput(w.pay));

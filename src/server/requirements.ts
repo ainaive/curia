@@ -148,9 +148,20 @@ export async function updateRequirement(user: ServiceUser, id: string, input: Re
       throw new ServiceError("当前状态下你不能编辑此需求");
     }
     if (input.communityId !== row.communityId) assertCommunityAllowed(user, input.communityId);
-    const changed = (
-      ["title", "descriptionMd", "type", "expectedDate", "value", "impact", "urgency"] as const
-    ).filter((k) => String(row[k] ?? "") !== String(input[k] ?? ""));
+    const changed = // The community is tracked because moving a requirement also changes its
+      // product line and the liaisons responsible for confirming it.
+      (
+        [
+          "title",
+          "descriptionMd",
+          "type",
+          "communityId",
+          "expectedDate",
+          "value",
+          "impact",
+          "urgency",
+        ] as const
+      ).filter((k) => String(row[k] ?? "") !== String(input[k] ?? ""));
     await tx
       .update(requirement)
       .set({
