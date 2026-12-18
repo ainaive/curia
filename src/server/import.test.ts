@@ -221,6 +221,31 @@ describe("import flow", () => {
     expect(next.job.mapping.values).toEqual({ team: { 支付组: w.pay } });
   });
 
+  test("a repeated upload keeps the contact reference and uses the row's community and submitter", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet("需求表");
+    worksheet.addRow(["需求标题", "社区负责人", "所属部门", "提交人（姓名）"]);
+    worksheet.addRow(["自定义构建报告", "王磊", "前端研发部", "陈静"]);
+    const { sheet } = await parseWorkbook((await workbook.xlsx.writeBuffer()) as ArrayBuffer);
+    const upload = () =>
+      createImportJob(w.admin, { communityId: w.pay, fileName: "导入.xlsx", sheet });
+    await updateMapping(
+      w.admin,
+      await upload(),
+      { columns: { 0: "title", 1: "externalRefs" }, values: {} },
+      true,
+    );
+
+    const id = await upload();
+    const review = await getImportReview(w.admin, id);
+    expect(review.summary.ok).toBe(1);
+    expect(review.validated[0].values).toMatchObject({
+      communityId: w.fe,
+      submitterId: w.liaison.id,
+      externalRefs: [{ label: "社区负责人", value: "王磊", url: null }],
+    });
+  });
+
   test("a conflicting alias rolls back the mapping and template", async () => {
     await addCommunityAlias(w.admin, w.fe, "冲突别名");
     const { sheet } = await parseWorkbook(

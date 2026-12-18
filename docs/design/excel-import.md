@@ -46,6 +46,12 @@ community's saved `mapping_template` first, then header synonyms (需求名称/�
 提出社区 as the community, AtomGit需求状态 as the source-status column,
 and 驺吾编号/RR单/用户issue as external refs.
 
+Automatic matching ignores trailing 必填 and 选填 labels. Legacy headers such as 所属部门,
+申请团队 and 团队（必填） identify the requesting community. Contact headers are excluded
+from community matching. Explicit submitters, including 提交人（姓名）, take precedence
+over 负责人 and other contact columns in either order. Contact fallback only considers
+columns left unmapped by the template and the normal matching passes.
+
 Existing templates and jobs can contain a retired `productLine` column and value mapping.
 The wizard ignores these keys when reading saved JSON. A legacy 提出团队 column still maps
 to `team`, and the matched community supplies the product line. Communities created through

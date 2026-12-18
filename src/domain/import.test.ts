@@ -117,6 +117,42 @@ describe("autoMapColumns", () => {
   test("a contact column stands in for the submitter when there is no 提交人", () => {
     expect(autoMapColumns(["需求标题", "社区联系人", "提出社区"])[1]).toBe("submitter");
     expect(autoMapColumns(["需求标题", "社区负责人", "提出社区"])[1]).toBe("submitter");
+    expect(autoMapColumns(["社区联系人", "负责人"])).toEqual({ 1: "submitter" });
+  });
+
+  test("contact fallback skips columns claimed by the template", () => {
+    const template = { 社区负责人: "externalRefs", 联系人: "description" } as const;
+    expect(autoMapColumns(["需求标题", "社区负责人", "联系人"], template)).toEqual({
+      0: "title",
+      1: "externalRefs",
+      2: "description",
+    });
+    expect(autoMapColumns(["社区负责人", "社区联系人"], template)).toEqual({
+      0: "externalRefs",
+      1: "submitter",
+    });
+  });
+
+  test("annotated submitters take priority over contacts in either order", () => {
+    for (const contact of ["社区负责人", "负责人", "提出社区联系人", "部门负责人", "团队联系人"]) {
+      expect(autoMapColumns([contact, "提交人（姓名）"])).toEqual({ 1: "submitter" });
+      expect(autoMapColumns(["提交人（姓名）", contact])).toEqual({ 0: "submitter" });
+    }
+    expect(autoMapColumns(["部门负责人", "提交人（姓名/部门）"])).toEqual({ 1: "submitter" });
+    expect(autoMapColumns(["所属部门联系人电话"])).toEqual({});
+  });
+
+  test("legacy community headers still match alongside contacts and other community fields", () => {
+    for (const header of ["所属部门", "申请团队", "团队（必填）"]) {
+      expect(
+        autoMapColumns(["社区期望上线时间", "开发团队", "所属部门联系人", header, "提交人"]),
+      ).toEqual({
+        0: "expectedDate",
+        3: "team",
+        4: "submitter",
+      });
+    }
+    expect(autoMapColumns(["开发团队", "团队优先级"])).toEqual({ 1: "urgency" });
   });
 });
 
