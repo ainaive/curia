@@ -226,6 +226,32 @@ describe("autoMapColumns", () => {
     });
   });
 
+  test("an explicit community beats every legacy community header in either order", () => {
+    // 所属部门, 申请团队 and the like are fallbacks for the community. When
+    // the sheet names the community explicitly, that column decides no matter
+    // which of the two comes first; the result must never depend on order.
+    for (const legacy of ["所属部门", "申请团队", "申请部门", "团队（必填）", "提交人部门"]) {
+      expect(autoMapColumns(["需求标题", legacy, "提出社区"])).toEqual({
+        0: "title",
+        2: "team",
+      });
+      expect(autoMapColumns(["需求标题", "提出社区", legacy])).toEqual({
+        0: "title",
+        1: "team",
+      });
+    }
+  });
+
+  test("submitter metadata never outranks a real person", () => {
+    // A department or email address describes the submitter; it is not them.
+    for (const metadata of ["提交人所属部门", "需求提交人部门", "Submitter Email"]) {
+      expect(autoMapColumns(["需求标题", metadata, "负责人"])).toEqual({
+        0: "title",
+        2: "submitter",
+      });
+    }
+  });
+
   test("legacy community headers still match alongside contacts and other community fields", () => {
     for (const header of ["所属部门", "申请团队", "团队（必填）"]) {
       expect(

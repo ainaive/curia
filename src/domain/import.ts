@@ -73,20 +73,8 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
   title: ["需求标题", "需求名称", "邮件名称", "标题", "名称", "需求", "title", "summary"],
   titleFallback: ["驺吾需求名称", "备用标题", "标题备用"],
   description: ["需求描述", "详细说明", "描述", "说明", "详情", "背景", "description"],
-  team: [
-    "提出社区",
-    "社区",
-    "所属社区",
-    "提出团队",
-    "提出部门",
-    "所属团队",
-    "所属部门",
-    "申请团队",
-    "申请部门",
-    "团队",
-    "部门",
-    "team",
-  ],
+  // The community is matched by rank, not by this list: see communityColumn.
+  team: [],
   expectedDate: [
     "期望交付日期",
     "期望交付",
@@ -125,13 +113,18 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
 // 负责人邮箱 or 社区负责人电话 can never become the submitter.
 const CONTACT_DETAIL = /电话|邮箱|手机|地址|微信|邮编/;
 
+// Something about the submitter that is not the submitter: a department, a
+// team, an account, an email address. Excluded from every rank before
+// candidates are ranked. Headers arrive normalised, so 提交人（姓名/部门） is
+// 提交人姓名部门: an explicit submitter whose annotation mentions a department
+// is still the person, which is why 姓名 anywhere in the header clears it.
+const SUBMITTER_METADATA = (header: string) =>
+  !header.includes("姓名") &&
+  (/(?:部门|团队|单位|账号)$/.test(header) || /^submitter\s*email$/.test(header));
+
 const SUBMITTER_RANKS: readonly { aliases: string[]; exclude?: RegExp }[] = [
-  // An explicit submitter column. A column that only describes the submitter,
-  // such as 提交人部门, is not the person and is excluded.
-  {
-    aliases: ["提交人", "提出人", "submitter"],
-    exclude: /^(?:提交人|提出人)(?:部门|团队|账号|单位)/,
-  },
+  // An explicit submitter column, possibly annotated: 提交人（姓名）.
+  { aliases: ["提交人", "提出人", "submitter"] },
   // A person responsible for the requirement. 开发团队负责人 is a developer's
   // contact, not the requester's.
   { aliases: ["负责人"], exclude: /^开发团队/ },
@@ -142,6 +135,45 @@ const SUBMITTER_RANKS: readonly { aliases: string[]; exclude?: RegExp }[] = [
     exclude: /^开发团队/,
   },
 ];
+
+/**
+ * Which column names the community, by rank. Decided by rank rather than by
+ * column order: an explicit 提出社区 must win over a legacy 所属部门 or 申请团队
+ * whichever comes first in the sheet, and those legacy headers still serve
+ * when the sheet has nothing more explicit. Bare 社区 / 团队 / 部门 match a
+ * whole header only, so a person column such as 社区负责人 is never a community.
+ */
+const COMMUNITY_RANKS: readonly { aliases: string[]; exactOnly?: boolean }[] = [
+  { aliases: ["提出社区", "所属社区", "社区", "提出团队", "所属团队", "team"] },
+  // These name a department or team as a whole header. Matching them as
+  // substrings would read 提交人所属部门, which describes the submitter, as
+  // the community.
+  { aliases: ["提出部门", "所属部门", "申请团队", "申请部门"], exactOnly: true },
+  // Legacy sheets record the community as the submitter's department or team.
+  { aliases: ["提交人部门", "提交人团队", "提出人部门", "提出人团队"], exactOnly: true },
+  { aliases: ["团队", "部门"], exactOnly: true },
+];
+
+/** A header that names a person; it is never the community column. */
+const PERSON_HEADER = /负责人|联系人/;
+
+/** The column that names the community, or -1. Saved mappings come first and are not considered here. */
+function communityColumn(headers: string[], unmapped: (index: number) => boolean): number {
+  const matches = (alias: string, header: string, exact: boolean) =>
+    exact ? key(alias) === header : header.includes(key(alias));
+  for (const { aliases, exactOnly } of COMMUNITY_RANKS) {
+    for (const exact of exactOnly ? [true] : [true, false]) {
+      const index = headers.findIndex(
+        (h, i) =>
+          unmapped(i) &&
+          !PERSON_HEADER.test(h) &&
+          aliases.some((alias) => matches(alias, h, exact)),
+      );
+      if (index !== -1) return index;
+    }
+  }
+  return -1;
+}
 
 /** The column that names the submitter, or -1. Saved mappings come first and are not considered here. */
 function submitterColumn(headers: string[], unmapped: (index: number) => boolean): number {
@@ -156,6 +188,7 @@ function submitterColumn(headers: string[], unmapped: (index: number) => boolean
       const index = headers.findIndex(
         (h, i) =>
           unmapped(i) &&
+          !SUBMITTER_METADATA(h) &&
           !CONTACT_DETAIL.test(h) &&
           !(exclude && exclude.test(h)) &&
           aliases.some((alias) => matches(alias, h, exact)),
@@ -338,14 +371,10 @@ export function autoMapColumns(
     const column = submitterColumn(keys, (i) => out[i] === undefined);
     if (column !== -1) out[column] = "submitter";
   }
-  // Legacy sheets name the community by the submitter's department or team
-  // (提交人部门, 提交人团队). That is a community column, not a person, but
-  // only a fallback: an explicit community column such as 提出社区 always
-  // decides, whatever order the columns are in.
+  // The community is chosen by rank after every other field has been placed,
+  // so an explicit 提出社区 beats a legacy department whichever comes first.
   if (!used.has("team")) {
-    const column = keys.findIndex(
-      (k, i) => out[i] === undefined && /^(?:提交人|提出人)(?:部门|团队)$/.test(k),
-    );
+    const column = communityColumn(keys, (i) => out[i] === undefined);
     if (column !== -1) out[column] = "team";
   }
   return out;
