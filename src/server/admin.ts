@@ -9,15 +9,16 @@ import {
   mappingTemplate,
   productLine,
   release,
-  requestingTeam,
-  requestingTeamAlias,
+  community,
+  communityAlias,
   requirement,
-  teamMember,
+  communityMember,
   user,
 } from "@/db/schema";
-import { staleTeamMappings, teamExactKey, type NamedOption } from "@/domain/import";
+import { staleCommunityMappings, communityExactKey, type NamedOption } from "@/domain/import";
 import { RELEASE_STATUSES, ROLES, type ReleaseStatus, type Role } from "@/domain/model";
 import { ServiceError, userIsAdmin, userIsRat, type ServiceUser } from "./actor";
+import { UNCATEGORISED_PRODUCT_LINE } from "@/db/seed-data";
 import { enqueueJob } from "./jobs";
 
 function assertAdmin(u: ServiceUser) {
@@ -47,7 +48,7 @@ async function unique<T>(fn: () => Promise<T>, message: string): Promise<T> {
 }
 
 /** Serializes case-insensitive team-name, alias and template changes. */
-export async function lockTeamNames(tx: Executor) {
+export async function lockCommunityNames(tx: Executor) {
   await tx.execute(sql`select pg_advisory_xact_lock(4242002)`);
 }
 
@@ -58,90 +59,132 @@ async function lockProductLineNames(tx: Executor) {
 // ---------------------------------------------------------------------------
 // Requesting teams and membership
 
-export async function createRequestingTeam(u: ServiceUser, teamName: string) {
+export async function createCommunity(
+  u: ServiceUser,
+  communityName: string,
+  productLineId: string,
+) {
   assertAdmin(u);
-  const n = name(teamName, "团队名称");
+  const n = name(communityName, "社区名称");
   return db.transaction(async (tx) => {
-    await lockTeamNames(tx);
-    const existing = await tx.select({ name: requestingTeam.name }).from(requestingTeam);
-    if (existing.some((t) => teamExactKey(t.name) === teamExactKey(n))) {
-      throw new ServiceError(`团队「${n}」已存在`);
+    await lockCommunityNames(tx);
+    const [line] = await tx
+      .select({ id: productLine.id })
+      .from(productLine)
+      .where(eq(productLine.id, productLineId));
+    if (!line) throw new ServiceError("产品线不存在");
+    const existing = await tx.select({ name: community.name }).from(community);
+    if (existing.some((t) => communityExactKey(t.name) === communityExactKey(n))) {
+      throw new ServiceError(`社区「${n}」已存在`);
     }
-    const aliases = await tx.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias);
-    if (aliases.some((a) => teamExactKey(a.alias) === teamExactKey(n))) {
-      throw new ServiceError(`名称「${n}」已是团队别名`);
+    const aliases = await tx.select({ alias: communityAlias.alias }).from(communityAlias);
+    if (aliases.some((a) => communityExactKey(a.alias) === communityExactKey(n))) {
+      throw new ServiceError(`名称「${n}」已是社区别名`);
     }
     return unique(
-      () => tx.insert(requestingTeam).values({ name: n }).returning(),
-      `团队「${n}」已存在`,
+      () => tx.insert(community).values({ name: n, productLineId }).returning(),
+      `社区「${n}」已存在`,
     );
   });
 }
 
-/** Creates teams for several exact names, ignoring case-insensitive duplicates. */
-export async function createRequestingTeams(u: ServiceUser, teamNames: string[]) {
+/** Creates communities for several exact names, ignoring case-insensitive duplicates. */
+export async function createCommunities(u: ServiceUser, teamNames: string[]) {
   assertAdmin(u);
   const unique = new Map<string, string>();
   for (const raw of teamNames) {
-    const n = name(raw, "团队名称");
-    const key = teamExactKey(n);
+    const n = name(raw, "社区名称");
+    const key = communityExactKey(n);
     unique.set(key, unique.get(key) ?? n);
   }
-  if (unique.size === 0) throw new ServiceError("请选择要创建的团队");
+  if (unique.size === 0) throw new ServiceError("请选择要创建的社区");
   return db.transaction(async (tx) => {
-    await lockTeamNames(tx);
-    const existing = await tx.select({ name: requestingTeam.name }).from(requestingTeam);
-    const existingKeys = new Set(existing.map((t) => teamExactKey(t.name)));
-    const aliases = await tx.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias);
-    const aliasKeys = new Set(aliases.map((a) => teamExactKey(a.alias)));
-    for (const [key, teamName] of unique) {
-      if (aliasKeys.has(key)) throw new ServiceError(`名称「${teamName}」已是团队别名`);
+    await lockCommunityNames(tx);
+    const existing = await tx.select({ name: community.name }).from(community);
+    const existingKeys = new Set(existing.map((t) => communityExactKey(t.name)));
+    const aliases = await tx.select({ alias: communityAlias.alias }).from(communityAlias);
+    const aliasKeys = new Set(aliases.map((a) => communityExactKey(a.alias)));
+    for (const [key, communityName] of unique) {
+      if (aliasKeys.has(key)) throw new ServiceError(`名称「${communityName}」已是社区别名`);
     }
     const toCreate = [...unique.entries()]
       .filter(([key]) => !existingKeys.has(key))
-      .map(([, teamName]) => teamName);
+      .map(([, communityName]) => communityName);
     if (toCreate.length === 0) return { created: [] as string[] };
-    const inserted = await tx
-      .insert(requestingTeam)
-      .values(toCreate.map((teamName) => ({ name: teamName })))
+    // The wizard creates communities without asking for a product line; they
+    // start under a fallback line an admin can move them from later.
+    const [fallback] = await tx
+      .insert(productLine)
+      .values({ name: UNCATEGORISED_PRODUCT_LINE })
       .onConflictDoNothing()
-      .returning({ name: requestingTeam.name });
+      .returning({ id: productLine.id });
+    const productLineId =
+      fallback?.id ??
+      (
+        await tx
+          .select({ id: productLine.id })
+          .from(productLine)
+          .where(eq(productLine.name, UNCATEGORISED_PRODUCT_LINE))
+      )[0].id;
+    const inserted = await tx
+      .insert(community)
+      .values(toCreate.map((communityName) => ({ name: communityName, productLineId })))
+      .onConflictDoNothing()
+      .returning({ name: community.name });
     return { created: inserted.map((t) => t.name) };
   });
 }
 
-export async function renameRequestingTeam(u: ServiceUser, id: string, teamName: string) {
+/**
+ * Moves a community to another product line. Every requirement it raised
+ * follows, since a requirement's product line is its community's.
+ */
+export async function setCommunityProductLine(u: ServiceUser, id: string, productLineId: string) {
   assertAdmin(u);
-  const n = name(teamName, "团队名称");
   await db.transaction(async (tx) => {
-    await lockTeamNames(tx);
-    const existing = await tx
-      .select({ id: requestingTeam.id, name: requestingTeam.name })
-      .from(requestingTeam);
-    if (existing.some((t) => t.id !== id && teamExactKey(t.name) === teamExactKey(n))) {
-      throw new ServiceError(`团队「${n}」已存在`);
+    await lockCommunityNames(tx);
+    const [line] = await tx
+      .select({ id: productLine.id })
+      .from(productLine)
+      .where(eq(productLine.id, productLineId));
+    if (!line) throw new ServiceError("产品线不存在");
+    const updated = await tx
+      .update(community)
+      .set({ productLineId })
+      .where(eq(community.id, id))
+      .returning({ id: community.id });
+    if (updated.length === 0) throw new ServiceError("社区不存在");
+  });
+}
+
+export async function renameCommunity(u: ServiceUser, id: string, communityName: string) {
+  assertAdmin(u);
+  const n = name(communityName, "社区名称");
+  await db.transaction(async (tx) => {
+    await lockCommunityNames(tx);
+    const existing = await tx.select({ id: community.id, name: community.name }).from(community);
+    if (existing.some((t) => t.id !== id && communityExactKey(t.name) === communityExactKey(n))) {
+      throw new ServiceError(`社区「${n}」已存在`);
     }
-    const aliases = await tx.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias);
-    if (aliases.some((a) => teamExactKey(a.alias) === teamExactKey(n))) {
-      throw new ServiceError(`名称「${n}」已是团队别名`);
+    const aliases = await tx.select({ alias: communityAlias.alias }).from(communityAlias);
+    if (aliases.some((a) => communityExactKey(a.alias) === communityExactKey(n))) {
+      throw new ServiceError(`名称「${n}」已是社区别名`);
     }
     await unique(
-      () => tx.update(requestingTeam).set({ name: n }).where(eq(requestingTeam.id, id)),
-      `团队「${n}」已存在`,
+      () => tx.update(community).set({ name: n }).where(eq(community.id, id)),
+      `社区「${n}」已存在`,
     );
   });
 }
 
-async function teamOptions(tx: Executor): Promise<NamedOption[]> {
-  const teams = await tx
-    .select({ id: requestingTeam.id, name: requestingTeam.name })
-    .from(requestingTeam);
+async function communityOptions(tx: Executor): Promise<NamedOption[]> {
+  const teams = await tx.select({ id: community.id, name: community.name }).from(community);
   const aliases = await tx
-    .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
-    .from(requestingTeamAlias);
+    .select({ communityId: communityAlias.communityId, alias: communityAlias.alias })
+    .from(communityAlias);
   return teams.map((team) => ({
     ...team,
-    aliases: aliases.filter((alias) => alias.teamId === team.id).map((alias) => alias.alias),
+    aliases: aliases.filter((alias) => alias.communityId === team.id).map((alias) => alias.alias),
   }));
 }
 
@@ -152,7 +195,7 @@ async function teamOptions(tx: Executor): Promise<NamedOption[]> {
  * every mapping without the sheet's real source names would instead erase
  * manual choices saved precisely because several spellings folded together.
  */
-async function removeStaleAliasTeamMappings(
+async function removeStaleAliasCommunityMappings(
   tx: Executor,
   teamsWithoutChanged: NamedOption[],
   teamsAfter: NamedOption[],
@@ -160,12 +203,12 @@ async function removeStaleAliasTeamMappings(
 ) {
   if (aliases.length === 0) return;
   const templates = await tx
-    .select({ teamId: mappingTemplate.teamId, values: mappingTemplate.values })
+    .select({ communityId: mappingTemplate.communityId, values: mappingTemplate.values })
     .from(mappingTemplate);
   for (const template of templates) {
     const team = template.values.team;
     if (!team) continue;
-    const stale = new Set(staleTeamMappings(team, teamsWithoutChanged, teamsAfter, aliases));
+    const stale = new Set(staleCommunityMappings(team, teamsWithoutChanged, teamsAfter, aliases));
     const kept = Object.fromEntries(Object.entries(team).filter(([raw]) => !stale.has(raw)));
     if (Object.keys(kept).length === Object.keys(team).length) continue;
     const next = { ...template.values };
@@ -174,55 +217,53 @@ async function removeStaleAliasTeamMappings(
     await tx
       .update(mappingTemplate)
       .set({ values: next })
-      .where(eq(mappingTemplate.teamId, template.teamId));
+      .where(eq(mappingTemplate.communityId, template.communityId));
   }
 }
 
-export async function addTeamAliasesInTransaction(
+export async function addCommunityAliasesInTransaction(
   tx: Executor,
-  entries: { teamId: string; alias: string }[],
+  entries: { communityId: string; alias: string }[],
 ) {
-  if (entries.length === 0) return { created: [] as (typeof requestingTeamAlias.$inferSelect)[] };
-  await lockTeamNames(tx);
-  const teams = await tx
-    .select({ id: requestingTeam.id, name: requestingTeam.name })
-    .from(requestingTeam);
+  if (entries.length === 0) return { created: [] as (typeof communityAlias.$inferSelect)[] };
+  await lockCommunityNames(tx);
+  const teams = await tx.select({ id: community.id, name: community.name }).from(community);
   const teamIds = new Set(teams.map((t) => t.id));
-  const teamKeys = new Set(teams.map((t) => teamExactKey(t.name)));
+  const teamKeys = new Set(teams.map((t) => communityExactKey(t.name)));
   const aliases = await tx
-    .select({ teamId: requestingTeamAlias.teamId, alias: requestingTeamAlias.alias })
-    .from(requestingTeamAlias);
-  const owners = new Map(aliases.map((a) => [teamExactKey(a.alias), a.teamId]));
-  const toCreate: { teamId: string; alias: string; aliasKey: string }[] = [];
+    .select({ communityId: communityAlias.communityId, alias: communityAlias.alias })
+    .from(communityAlias);
+  const owners = new Map(aliases.map((a) => [communityExactKey(a.alias), a.communityId]));
+  const toCreate: { communityId: string; alias: string; aliasKey: string }[] = [];
   for (const entry of entries) {
-    if (!teamIds.has(entry.teamId)) throw new ServiceError("团队不存在");
-    const a = name(entry.alias, "团队别名", 80);
-    const key = teamExactKey(a);
-    if (teamKeys.has(key)) throw new ServiceError(`团队「${a}」已存在`);
+    if (!teamIds.has(entry.communityId)) throw new ServiceError("社区不存在");
+    const a = name(entry.alias, "社区别名", 80);
+    const key = communityExactKey(a);
+    if (teamKeys.has(key)) throw new ServiceError(`社区「${a}」已存在`);
     const owner = owners.get(key);
-    if (owner && owner !== entry.teamId) throw new ServiceError(`别名「${a}」已存在`);
-    if (owner === entry.teamId) continue;
-    owners.set(key, entry.teamId);
-    toCreate.push({ teamId: entry.teamId, alias: a, aliasKey: key });
+    if (owner && owner !== entry.communityId) throw new ServiceError(`别名「${a}」已存在`);
+    if (owner === entry.communityId) continue;
+    owners.set(key, entry.communityId);
+    toCreate.push({ communityId: entry.communityId, alias: a, aliasKey: key });
   }
-  const inserted: (typeof requestingTeamAlias.$inferSelect)[] =
+  const inserted: (typeof communityAlias.$inferSelect)[] =
     toCreate.length === 0
       ? []
       : await unique(
-          () => tx.insert(requestingTeamAlias).values(toCreate).returning(),
-          "团队别名已存在",
+          () => tx.insert(communityAlias).values(toCreate).returning(),
+          "社区别名已存在",
         );
   // Cleanup follows the rows actually created: a rejected duplicate adds
   // nothing, so its error must leave the stored mappings untouched. The
   // table now includes the new aliases, which is what the next import sees;
   // the table without them is the baseline the mappings were saved against.
-  const teamsAfter = await teamOptions(tx);
+  const teamsAfter = await communityOptions(tx);
   const created = new Set(inserted.map((row) => row.alias));
   const teamsWithoutChanged = teamsAfter.map((team) => ({
     ...team,
     aliases: (team.aliases ?? []).filter((alias) => !created.has(alias)),
   }));
-  await removeStaleAliasTeamMappings(
+  await removeStaleAliasCommunityMappings(
     tx,
     teamsWithoutChanged,
     teamsAfter,
@@ -231,26 +272,29 @@ export async function addTeamAliasesInTransaction(
   return { created: inserted };
 }
 
-export async function addTeamAliases(u: ServiceUser, entries: { teamId: string; alias: string }[]) {
+export async function addCommunityAliases(
+  u: ServiceUser,
+  entries: { communityId: string; alias: string }[],
+) {
   assertAdmin(u);
-  return db.transaction((tx) => addTeamAliasesInTransaction(tx, entries));
+  return db.transaction((tx) => addCommunityAliasesInTransaction(tx, entries));
 }
 
-export async function addTeamAlias(u: ServiceUser, teamId: string, alias: string) {
-  const result = await addTeamAliases(u, [{ teamId, alias }]);
+export async function addCommunityAlias(u: ServiceUser, communityId: string, alias: string) {
+  const result = await addCommunityAliases(u, [{ communityId, alias }]);
   if (result.created.length === 0) throw new ServiceError(`别名「${alias.trim()}」已存在`);
   return result.created[0];
 }
 
-export async function removeTeamAlias(u: ServiceUser, aliasId: string) {
+export async function removeCommunityAlias(u: ServiceUser, aliasId: string) {
   assertAdmin(u);
   await db.transaction(async (tx) => {
-    await lockTeamNames(tx);
+    await lockCommunityNames(tx);
     // Deleting an alias never makes a stored mapping stale: with the alias
     // gone, a value it used to route either resolves to nothing (the manual
     // mapping is then the only thing routing it) or already resolved without
     // it. Only adding or reassigning an alias can outdate a manual choice.
-    await tx.delete(requestingTeamAlias).where(eq(requestingTeamAlias.id, aliasId));
+    await tx.delete(communityAlias).where(eq(communityAlias.id, aliasId));
   });
 }
 
@@ -260,7 +304,7 @@ export async function createProductLine(u: ServiceUser, productLineName: string)
   return db.transaction(async (tx) => {
     await lockProductLineNames(tx);
     const existing = await tx.select({ name: productLine.name }).from(productLine);
-    if (existing.some((t) => teamExactKey(t.name) === teamExactKey(n))) {
+    if (existing.some((t) => communityExactKey(t.name) === communityExactKey(n))) {
       throw new ServiceError(`产品线「${n}」已存在`);
     }
     return unique(
@@ -279,7 +323,7 @@ export async function renameProductLine(u: ServiceUser, id: string, productLineN
       .select({ id: productLine.id, name: productLine.name })
       .from(productLine);
     if (!existing.some((t) => t.id === id)) throw new ServiceError("产品线不存在");
-    if (existing.some((t) => t.id !== id && teamExactKey(t.name) === teamExactKey(n))) {
+    if (existing.some((t) => t.id !== id && communityExactKey(t.name) === communityExactKey(n))) {
       throw new ServiceError(`产品线「${n}」已存在`);
     }
     await unique(
@@ -290,9 +334,9 @@ export async function renameProductLine(u: ServiceUser, id: string, productLineN
 }
 
 /** Adds a member by AtomGit login. The person must have signed in to Curia once. */
-export async function addTeamMember(
+export async function addCommunityMember(
   u: ServiceUser,
-  teamId: string,
+  communityId: string,
   login: string,
   isLiaison: boolean,
 ) {
@@ -305,32 +349,32 @@ export async function addTeamMember(
     .where(sql`lower(${user.login}) = ${l}`);
   if (!found) throw new ServiceError(`找不到用户 @${l}，请让对方先登录一次 Curia`);
   await db
-    .insert(teamMember)
-    .values({ teamId, userId: found.id, isLiaison })
+    .insert(communityMember)
+    .values({ communityId, userId: found.id, isLiaison })
     .onConflictDoUpdate({
-      target: [teamMember.teamId, teamMember.userId],
+      target: [communityMember.communityId, communityMember.userId],
       set: { isLiaison },
     });
 }
 
 export async function setLiaison(
   u: ServiceUser,
-  teamId: string,
+  communityId: string,
   userId: string,
   isLiaison: boolean,
 ) {
   assertAdmin(u);
   await db
-    .update(teamMember)
+    .update(communityMember)
     .set({ isLiaison })
-    .where(and(eq(teamMember.teamId, teamId), eq(teamMember.userId, userId)));
+    .where(and(eq(communityMember.communityId, communityId), eq(communityMember.userId, userId)));
 }
 
-export async function removeTeamMember(u: ServiceUser, teamId: string, userId: string) {
+export async function removeCommunityMember(u: ServiceUser, communityId: string, userId: string) {
   assertAdmin(u);
   await db
-    .delete(teamMember)
-    .where(and(eq(teamMember.teamId, teamId), eq(teamMember.userId, userId)));
+    .delete(communityMember)
+    .where(and(eq(communityMember.communityId, communityId), eq(communityMember.userId, userId)));
 }
 
 // ---------------------------------------------------------------------------
@@ -357,7 +401,7 @@ function capacity(n: number): number {
 export async function saveDevTeam(u: ServiceUser, id: string | null, input: DevTeamInput) {
   assertAdmin(u);
   const values = {
-    name: name(input.name, "团队名称"),
+    name: name(input.name, "社区名称"),
     ...parseRepo(input.repo),
     capacityPerRelease: capacity(input.capacityPerRelease),
   };
@@ -366,7 +410,7 @@ export async function saveDevTeam(u: ServiceUser, id: string | null, input: DevT
       id
         ? db.update(devTeam).set(values).where(eq(devTeam.id, id))
         : db.insert(devTeam).values(values),
-    `开发团队「${values.name}」已存在`,
+    `开发社区「${values.name}」已存在`,
   );
 }
 

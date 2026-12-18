@@ -82,16 +82,10 @@ function Steps({ current }: { current: 2 | 3 | 4 }) {
   );
 }
 
-function valueOptions(
-  field: string,
-  teams: { id: string; name: string }[],
-  productLines: { id: string; name: string }[],
-) {
+function valueOptions(field: string, teams: { id: string; name: string }[]) {
   switch (field) {
     case "team":
       return teams.map((t) => ({ value: t.id, label: t.name }));
-    case "productLine":
-      return productLines.map((p) => ({ value: p.id, label: p.name }));
     case "impact":
       return IMPACTS.map((v) => ({ value: v, label: IMPACT_LABEL[v] }));
     case "urgency":
@@ -167,7 +161,7 @@ function RowActions({ id, v }: { id: string; v: ValidatedRow }) {
       {v.errors.map((e) => (
         <div key={e.field + e.message} className="text-xs text-destructive">
           {e.message}
-          {e.field !== "team" && e.field !== "productLine" && e.field !== "status" && (
+          {e.field !== "team" && e.field !== "status" && (
             <ActionForm
               action={updateRowAction}
               resetOnSuccess={false}
@@ -399,7 +393,7 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
                           className={selectCls}
                         >
                           <option value="">请选择</option>
-                          {valueOptions(field, ctx.teams, ctx.productLines).map((o) => (
+                          {valueOptions(field, ctx.teams).map((o) => (
                             <option key={o.value} value={o.value}>
                               {o.label}
                             </option>
@@ -413,7 +407,7 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
                             name={`alias:${encodeURIComponent(raw)}`}
                             className="size-4 accent-primary"
                           />
-                          保存为团队别名
+                          保存为社区别名
                         </label>
                       )}
                     </div>
@@ -430,7 +424,7 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
                   defaultChecked
                   className="size-4 accent-primary"
                 />
-                保存为本团队映射模板，下次自动套用
+                保存为本社区映射模板，下次自动套用
               </label>
               <Button type="submit" className="ml-auto">
                 {job.status === "mapping" ? "下一步：预览与校验" : "重新应用映射"}
@@ -445,10 +439,10 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
             >
               <input type="hidden" name="id" value={job.id} />
               <h3 className="text-sm font-semibold text-[#92400E]">
-                未匹配的团队值：可先创建团队，再在值映射中选择
+                未匹配的社区值：可先创建社区，再在值映射中选择
               </h3>
               <p className="mt-1 text-xs leading-5 text-[#92400E]">
-                创建的团队不会自动添加成员或接口人；别名和“Ascend/Hispark”这类多值需要你决定对应关系。
+                创建的社区不会自动添加成员或接口人；别名和“Ascend/Hispark”这类多值需要你决定对应关系。
               </p>
               <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
                 {unmappedTeams.map((raw) => (
@@ -464,7 +458,7 @@ export default async function ImportReviewPage(props: PageProps<"/import/[id]">)
                 ))}
               </div>
               <Button type="submit" variant="outline" size="sm" className="mt-3">
-                创建所选团队
+                创建所选社区
               </Button>
             </ActionForm>
           )}

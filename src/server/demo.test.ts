@@ -6,14 +6,14 @@ import {
   job,
   plusOne,
   release,
-  requestingTeam,
+  community,
   requirement,
   requirementEvent,
   user,
 } from "@/db/schema";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import { clearDemoData, DEMO_TEAM_IDS, demoDataStatus, seedDemoData } from "./demo";
-import { addTeamAlias } from "./admin";
+import { addCommunityAlias } from "./admin";
 import { actorFor } from "./actor";
 import { addAttachment, createRequirement, transitionRequirement } from "./requirements";
 
@@ -28,15 +28,15 @@ async function statusCounts() {
   const rows = await db
     .select({ status: requirement.status, n: count() })
     .from(requirement)
-    .where(inArray(requirement.teamId, DEMO_TEAM_IDS))
+    .where(inArray(requirement.communityId, DEMO_TEAM_IDS))
     .groupBy(requirement.status);
   return Object.fromEntries(rows.map((r) => [r.status, r.n]));
 }
 
 describe("seedDemoData", () => {
   test("refuses a demo team name an alias already claims", async () => {
-    await addTeamAlias(w.admin, w.pay, "支付中台（演示）");
-    await expect(seedDemoData(w.admin)).rejects.toThrow("演示团队名称已被团队或别名占用");
+    await addCommunityAlias(w.admin, w.pay, "支付中台（演示）");
+    await expect(seedDemoData(w.admin)).rejects.toThrow("演示社区名称已被社区或别名占用");
     // Nothing was written: the whole transaction rolled back.
     expect((await demoDataStatus()).present).toBe(false);
   });
@@ -119,7 +119,7 @@ describe("seedDemoData", () => {
     const rows = await db
       .select()
       .from(requirement)
-      .where(inArray(requirement.teamId, DEMO_TEAM_IDS));
+      .where(inArray(requirement.communityId, DEMO_TEAM_IDS));
     for (const r of rows) {
       // Stepless scripts squeeze into ~1ms before stretching, so an app-clock
       // submittedAt a few ms off would land weeks in the future.
@@ -151,9 +151,7 @@ describe("clearDemoData", () => {
 
     const left = await db.select({ id: requirement.id }).from(requirement);
     expect(left).toEqual([{ id: real.id }]);
-    expect(await db.select().from(requestingTeam).where(eq(requestingTeam.id, w.pay))).toHaveLength(
-      1,
-    );
+    expect(await db.select().from(community).where(eq(community.id, w.pay))).toHaveLength(1);
     // Real data exists, so numbering carries on.
     const next = await createRequirement(w.submitter, requirementInput(w.pay), { submit: true });
     expect(next.code).not.toBe("CUR-0001");
@@ -163,7 +161,7 @@ describe("clearDemoData", () => {
     await seedDemoData(w.admin);
     await db
       .update(requirement)
-      .set({ teamId: w.pay })
+      .set({ communityId: w.pay })
       .where(eq(requirement.title, "MR 支持多人会签审批"));
 
     expect((await clearDemoData(w.admin)).requirements).toBe(17);

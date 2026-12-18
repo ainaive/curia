@@ -6,12 +6,13 @@ import {
   allocation,
   decision,
   devTeam,
+  productLine,
   job,
   release,
-  requestingTeam,
-  requestingTeamAlias,
+  community,
+  communityAlias,
   requirement,
-  teamMember,
+  communityMember,
   user,
   webhookDelivery,
 } from "@/db/schema";
@@ -34,11 +35,11 @@ export async function reviewQueue() {
       expectedDate: requirement.expectedDate,
       appealUsed: requirement.appealUsed,
       submittedAt: requirement.submittedAt,
-      teamName: requestingTeam.name,
+      communityName: community.name,
       submitterName: submitter.name,
     })
     .from(requirement)
-    .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
+    .innerJoin(community, eq(community.id, requirement.communityId))
     .innerJoin(submitter, eq(submitter.id, requirement.submitterId))
     .where(eq(requirement.status, "pending_review"))
     .orderBy(
@@ -84,10 +85,10 @@ export async function releasePlan() {
         priority: effectivePriority,
         expectedDate: requirement.expectedDate,
         releaseId: requirement.releaseId,
-        teamName: requestingTeam.name,
+        communityName: community.name,
       })
       .from(requirement)
-      .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
+      .innerJoin(community, eq(community.id, requirement.communityId))
       .where(inArray(requirement.status, ["scheduled", "delivered"]))
       .orderBy(asc(effectivePriority)),
   ]);
@@ -96,7 +97,7 @@ export async function releasePlan() {
         .select({
           requirementId: allocation.requirementId,
           devTeamId: allocation.devTeamId,
-          teamName: devTeam.name,
+          devTeamName: devTeam.name,
           isPrimary: allocation.isPrimary,
           effort: allocation.effort,
           issueState: allocation.issueState,
@@ -157,42 +158,53 @@ export async function acceptedPool() {
       priority: effectivePriority,
       expectedDate: requirement.expectedDate,
       plusOneCount: requirement.plusOneCount,
-      teamName: requestingTeam.name,
+      communityName: community.name,
     })
     .from(requirement)
-    .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
+    .innerJoin(community, eq(community.id, requirement.communityId))
     .where(eq(requirement.status, "accepted"))
     .orderBy(asc(effectivePriority), asc(requirement.expectedDate));
   return rows.map((r) => ({ ...r, code: requirementCode(r.seq) }));
 }
 
-export async function teamsWithMembers() {
+export async function communitiesWithMembers() {
   const [teams, members, aliases] = await Promise.all([
-    db.select().from(requestingTeam).orderBy(requestingTeam.name),
     db
       .select({
-        teamId: teamMember.teamId,
+        id: community.id,
+        name: community.name,
+        archived: community.archived,
+        createdAt: community.createdAt,
+        productLineId: community.productLineId,
+        productLineName: productLine.name,
+      })
+      .from(community)
+      .innerJoin(productLine, eq(productLine.id, community.productLineId))
+      .orderBy(community.name),
+    db
+      .select({
+        communityId: communityMember.communityId,
         userId: user.id,
         name: user.name,
         login: user.login,
-        isLiaison: teamMember.isLiaison,
+        isLiaison: communityMember.isLiaison,
       })
-      .from(teamMember)
-      .innerJoin(user, eq(user.id, teamMember.userId))
-      .orderBy(desc(teamMember.isLiaison), user.name),
+      .from(communityMember)
+      .innerJoin(user, eq(user.id, communityMember.userId))
+      .orderBy(desc(communityMember.isLiaison), user.name),
     db
       .select({
-        id: requestingTeamAlias.id,
-        teamId: requestingTeamAlias.teamId,
-        alias: requestingTeamAlias.alias,
+        id: communityAlias.id,
+        communityId: communityAlias.communityId,
+        alias: communityAlias.alias,
       })
-      .from(requestingTeamAlias)
-      .orderBy(requestingTeamAlias.alias),
+      .from(communityAlias)
+      .orderBy(communityAlias.alias),
   ]);
   return teams.map((t) => ({
     ...t,
-    members: members.filter((m) => m.teamId === t.id),
-    aliases: aliases.filter((a) => a.teamId === t.id),
+    members: members.filter((m) => m.communityId === t.id),
+    aliases: aliases.filter((a) => a.communityId === t.id),
   }));
 }
 
@@ -210,12 +222,12 @@ export async function usersWithTeams() {
       .orderBy(user.name),
     db
       .select({
-        userId: teamMember.userId,
-        teamName: requestingTeam.name,
-        isLiaison: teamMember.isLiaison,
+        userId: communityMember.userId,
+        communityName: community.name,
+        isLiaison: communityMember.isLiaison,
       })
-      .from(teamMember)
-      .innerJoin(requestingTeam, eq(requestingTeam.id, teamMember.teamId)),
+      .from(communityMember)
+      .innerJoin(community, eq(community.id, communityMember.communityId)),
   ]);
   return users.map((u) => ({
     ...u,

@@ -12,7 +12,7 @@ import { enqueueJob, runJobNow, type RunNowResult } from "@/server/jobs";
 import "@/server/job-handlers";
 import { db } from "@/db";
 import { isBlobUrl } from "@/storage/blob";
-import { userCanFileForAnyTeam, userIsAdmin, userIsRat } from "@/server/actor";
+import { userCanFileForAnyCommunity, userIsAdmin, userIsRat } from "@/server/actor";
 import {
   addAttachment,
   addComment,
@@ -74,7 +74,9 @@ export async function saveRequirement(_prev: FormState, form: FormData): Promise
       await updateRequirement(user, id, parsed.data);
       code = str(form, "code");
     } else {
-      const onBehalfOf = userCanFileForAnyTeam(user) ? str(form, "onBehalfOf").slice(0, 60) : "";
+      const onBehalfOf = userCanFileForAnyCommunity(user)
+        ? str(form, "onBehalfOf").slice(0, 60)
+        : "";
       ({ code } = await createRequirement(user, parsed.data, {
         submit,
         onBehalfOf: onBehalfOf || null,

@@ -230,7 +230,7 @@ test("an admin imports historical rows and keeps saved status mappings", async (
 test("an admin creates a product line and reuses a team alias on import", async ({
   browser,
 }, info) => {
-  const teamName = "openJiuwen";
+  const communityName = "openJiuwen";
   const alias = "openjiuwen社区";
   const productLine = "计算产品线";
   // Withdrawn requirements stay searchable and feed duplicate detection, so
@@ -247,13 +247,13 @@ test("an admin creates a product line and reuses a team alias on import", async 
 
   try {
     const page = await signIn(browser, "admin");
-    await page.goto("/admin/teams");
+    await page.goto("/admin/communities");
     await waitForHydratedForm(page.locator("form").filter({ has: page.locator("#new-team") }));
-    await page.locator("#new-team").fill(teamName);
-    await page.getByRole("button", { name: "新建团队" }).click();
+    await page.locator("#new-team").fill(communityName);
+    await page.getByRole("button", { name: "新建社区" }).click();
     const teamCard = page
       .locator("section")
-      .filter({ has: page.locator(`input[name="name"][value="${teamName}"]`) });
+      .filter({ has: page.locator(`input[name="name"][value="${communityName}"]`) });
     await expect(teamCard).toBeVisible();
     const aliasForm = teamCard.locator("form").filter({ has: page.locator('input[name="alias"]') });
     await waitForHydratedForm(aliasForm);
@@ -268,6 +268,25 @@ test("an admin creates a product line and reuses a team alias on import", async 
     await page.locator("#new-product-line").fill(productLine);
     await page.getByRole("button", { name: "新建产品线" }).click();
     await expect(page.locator(`input[name="name"][value="${productLine}"]`)).toBeVisible();
+
+    // A requirement's product line is its community's, so move the new
+    // community onto the line just created before importing into it.
+    await page.goto("/admin/communities");
+    const communityCard = page.locator("section").filter({
+      has: page.locator(`input[name="name"][value="${communityName}"]`),
+    });
+    await waitForHydratedForm(
+      communityCard.locator("form").filter({ has: page.locator('select[name="productLineId"]') }),
+    );
+    await communityCard
+      .locator('select[name="productLineId"]')
+      .selectOption({ label: productLine });
+    await communityCard.getByRole("button", { name: "保存" }).click();
+    await expect(
+      communityCard.locator(
+        `select[name="productLineId"] option:checked:text-is("${productLine}")`,
+      ),
+    ).toHaveCount(1);
 
     await page.goto("/import");
     await waitForHydratedForm(
@@ -287,7 +306,7 @@ test("an admin creates a product line and reuses a team alias on import", async 
 
     await page.goto(`/requirements?q=${encodeURIComponent(title)}`);
     await page.getByRole("link", { name: title }).click();
-    await expect(page.getByText(teamName).first()).toBeVisible();
+    await expect(page.getByText(communityName).first()).toBeVisible();
     await expect(page.getByText(productLine).first()).toBeVisible();
     requirementUrl = page.url();
   } finally {
@@ -345,7 +364,7 @@ test("an admin remembers a mapped team value as an alias", async ({ browser }, i
     await expect(page.getByText(title).first()).toBeVisible();
     requirementUrl = page.url();
 
-    await page.goto("/admin/teams");
+    await page.goto("/admin/communities");
     const teamCard = page
       .locator("section")
       .filter({ has: page.locator('input[name="name"][value="支付中台"]') });
@@ -366,14 +385,14 @@ test("an admin remembers a mapped team value as an alias", async ({ browser }, i
       }
     }
 
-    await page.goto("/admin/teams");
-    const removeAlias = page.getByRole("button", { name: `删除团队别名 ${alias}` });
+    await page.goto("/admin/communities");
+    const removeAlias = page.getByRole("button", { name: `删除社区别名 ${alias}` });
     const teamCard = page
       .locator("section")
       .filter({ has: page.locator('input[name="name"][value="支付中台"]') });
     if (await appearsWithin(removeAlias)) {
       await waitForHydratedForm(page.locator("form").filter({ has: removeAlias }));
-      await teamCard.getByRole("button", { name: `删除团队别名 ${alias}` }).click();
+      await teamCard.getByRole("button", { name: `删除社区别名 ${alias}` }).click();
       await expect(teamCard.getByText(alias, { exact: true })).toHaveCount(0);
     }
   }

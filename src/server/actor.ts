@@ -14,7 +14,7 @@ export function actorFor(user: ServiceUser): UserActor {
     kind: "user",
     id: user.id,
     roles: user.roles,
-    liaisonTeamIds: user.teams.filter((t) => t.isLiaison).map((t) => t.id),
+    liaisonCommunityIds: user.teams.filter((t) => t.isLiaison).map((t) => t.id),
   };
 }
 
@@ -27,7 +27,7 @@ export function userIsRat(user: ServiceUser): boolean {
 }
 
 /** Admins, RAT members and the RAT chair may file a requirement for any team. */
-export function userCanFileForAnyTeam(user: ServiceUser): boolean {
+export function userCanFileForAnyCommunity(user: ServiceUser): boolean {
   return userIsAdmin(user) || userIsRat(user);
 }
 

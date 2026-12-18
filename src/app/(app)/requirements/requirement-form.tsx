@@ -30,8 +30,7 @@ export interface RequirementFormValues {
   code?: string;
   status?: Status;
   title: string;
-  teamId: string;
-  productLineId: string;
+  communityId: string;
   type: RequirementType | "";
   modules: PlatformModule[];
   expectedDate: string;
@@ -60,8 +59,7 @@ function restoreValues(
   return {
     ...initial,
     title: values.title,
-    teamId: values.teamId,
-    productLineId: values.productLineId,
+    communityId: values.communityId,
     type: REQUIREMENT_TYPES.find((t) => t === values.type) ?? "",
     modules: values.modules.filter((m): m is PlatformModule =>
       (MODULES as readonly string[]).includes(m),
@@ -173,21 +171,19 @@ interface Suggestion {
 export function RequirementForm({
   initial,
   teams,
-  productLines,
   users,
   liaisonNames,
   privileged = false,
-  liaisonTeamIds = [],
+  liaisonCommunityIds = [],
 }: {
   initial: RequirementFormValues;
-  teams: { id: string; name: string }[];
-  productLines: { id: string; name: string }[];
+  teams: { id: string; name: string; productLineName: string }[];
   users: { id: string; name: string }[];
   liaisonNames: Record<string, string[]>;
   /** RAT members and admins file for any team and skip liaison confirmation. */
   privileged?: boolean;
   /** Teams the user is a liaison for: submitting for them counts as confirming. */
-  liaisonTeamIds?: string[];
+  liaisonCommunityIds?: string[];
 }) {
   const { state, pending, onSubmit, formAction } = useFormAction<FormState>(saveRequirement, {
     ok: true,
@@ -221,8 +217,8 @@ export function RequirementForm({
     return () => clearTimeout(handle);
   }, [v.title, v.descriptionMd, isEdit]);
 
-  const liaisons = liaisonNames[v.teamId] ?? [];
-  const skipsConfirmation = privileged || liaisonTeamIds.includes(v.teamId);
+  const liaisons = liaisonNames[v.communityId] ?? [];
+  const skipsConfirmation = privileged || liaisonCommunityIds.includes(v.communityId);
 
   return (
     <form
@@ -261,13 +257,13 @@ export function RequirementForm({
             />
           </Field>
           <div className="grid gap-5 sm:grid-cols-3">
-            <Field label="所属团队" required htmlFor="teamId" error={errors.teamId}>
+            <Field label="所属社区" required htmlFor="communityId" error={errors.communityId}>
               <select
-                id="teamId"
-                name="teamId"
-                value={v.teamId}
-                onChange={(e) => set("teamId", e.target.value)}
-                aria-invalid={Boolean(errors.teamId)}
+                id="communityId"
+                name="communityId"
+                value={v.communityId}
+                onChange={(e) => set("communityId", e.target.value)}
+                aria-invalid={Boolean(errors.communityId)}
                 className={inputCls}
               >
                 <option value="">请选择</option>
@@ -277,23 +273,11 @@ export function RequirementForm({
                   </option>
                 ))}
               </select>
-            </Field>
-            <Field label="产品线" hint="可选" htmlFor="productLineId" error={errors.productLineId}>
-              <select
-                id="productLineId"
-                name="productLineId"
-                value={v.productLineId}
-                onChange={(e) => set("productLineId", e.target.value)}
-                aria-invalid={Boolean(errors.productLineId)}
-                className={inputCls}
-              >
-                <option value="">未指定</option>
-                {productLines.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+              {v.communityId && (
+                <span className="text-xs text-muted-foreground">
+                  产品线：{teams.find((t) => t.id === v.communityId)?.productLineName ?? "—"}
+                </span>
+              )}
             </Field>
             <Field
               label="期望交付日期"
@@ -492,7 +476,7 @@ export function RequirementForm({
             canSubmit && (
               <p className="mr-auto text-sm text-muted-foreground">
                 提交后将通知 <b className="font-medium text-foreground">{liaisons.join("、")}</b>
-                （团队接口人）确认
+                （社区接口人）确认
               </p>
             )
           )}
@@ -612,9 +596,9 @@ export function RequirementForm({
                     "跳过接口人确认",
                     privileged
                       ? "你是 RAT 成员或管理员，提交即进入待评审"
-                      : "你是该团队接口人，提交即视为确认",
+                      : "你是该社区接口人，提交即视为确认",
                   ]
-                : ["团队接口人确认", "通常 1 个工作日内，可能退回补充"],
+                : ["社区接口人确认", "通常 1 个工作日内，可能退回补充"],
               ["RAT 例会评审", "决议附理由，对你可见"],
               ["排期到版本", "晚于期望日期时会通知你"],
               ["同步为 AtomGit Issue", "开发进度自动回写到 Curia"],

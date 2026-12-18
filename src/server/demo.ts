@@ -8,22 +8,23 @@
  * Demo people have no AtomGit account, so they can never sign in, and their
  * `@users.noreply.curia` addresses are never emailed.
  */
-import { and, count, inArray, like, notInArray, or, sql } from "drizzle-orm";
+import { and, count, eq, inArray, like, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   attachment,
   importJob,
   job,
+  productLine,
   plusOne,
   release,
-  requestingTeam,
-  requestingTeamAlias,
+  community,
+  communityAlias,
   requirement,
-  teamMember,
+  communityMember,
   user,
 } from "@/db/schema";
-import { teamExactKey } from "@/domain/import";
-import { lockTeamNames } from "./admin";
+import { communityExactKey } from "@/domain/import";
+import { lockCommunityNames } from "./admin";
 import { deleteBlobs } from "@/storage/blob";
 import { actorFor, ServiceError, userIsAdmin, type ServiceUser } from "./actor";
 import {
@@ -44,11 +45,11 @@ import {
   transitionRequirement,
 } from "./requirements";
 
-const teamId = (key: DemoTeamKey) => `demo-team-${key}`;
+const communityId = (key: DemoTeamKey) => `demo-team-${key}`;
 const userId = (key: DemoPersonKey) => `demo-user-${key}`;
 const releaseId = (key: string) => `demo-release-${key}`;
 
-export const DEMO_TEAM_IDS = (Object.keys(DEMO_TEAMS) as DemoTeamKey[]).map(teamId);
+export const DEMO_TEAM_IDS = (Object.keys(DEMO_TEAMS) as DemoTeamKey[]).map(communityId);
 
 function assertAdmin(u: ServiceUser) {
   if (!userIsAdmin(u)) throw new ServiceError("仅管理员可执行此操作");
@@ -67,19 +68,19 @@ function serviceUser(key: DemoPersonKey): ServiceUser {
     id: userId(key),
     name: p.name,
     roles: p.roles ?? [],
-    teams: p.team ? [{ id: teamId(p.team), isLiaison: Boolean(p.liaison) }] : [],
+    teams: p.team ? [{ id: communityId(p.team), isLiaison: Boolean(p.liaison) }] : [],
   };
 }
 
 export async function demoDataStatus() {
   const [teams] = await db
     .select({ n: count() })
-    .from(requestingTeam)
-    .where(inArray(requestingTeam.id, DEMO_TEAM_IDS));
+    .from(community)
+    .where(inArray(community.id, DEMO_TEAM_IDS));
   const [reqs] = await db
     .select({ n: count() })
     .from(requirement)
-    .where(inArray(requirement.teamId, DEMO_TEAM_IDS));
+    .where(inArray(requirement.communityId, DEMO_TEAM_IDS));
   return { present: teams.n > 0, teams: teams.n, requirements: reqs.n };
 }
 
@@ -92,22 +93,36 @@ export async function seedDemoData(admin: ServiceUser): Promise<{ requirements: 
     // Demo team names share the team/alias namespace: an admin may have
     // registered one as an alias, which would make that spelling ambiguous
     // on import. Check under the same lock the name mutations use.
-    await lockTeamNames(tx);
+    await lockCommunityNames(tx);
     const names = Object.values(DEMO_TEAMS);
     // One connection per transaction: read one after the other.
-    const teams = await tx.select({ name: requestingTeam.name }).from(requestingTeam);
-    const aliases = await tx.select({ alias: requestingTeamAlias.alias }).from(requestingTeamAlias);
+    const teams = await tx.select({ name: community.name }).from(community);
+    const aliases = await tx.select({ alias: communityAlias.alias }).from(communityAlias);
     const taken = new Set([
-      ...teams.map((t) => teamExactKey(t.name)),
-      ...aliases.map((a) => teamExactKey(a.alias)),
+      ...teams.map((t) => communityExactKey(t.name)),
+      ...aliases.map((a) => communityExactKey(a.alias)),
     ]);
-    if (names.some((name) => taken.has(teamExactKey(name)))) {
-      throw new ServiceError("演示团队名称已被团队或别名占用，请先重命名后再生成");
+    if (names.some((name) => taken.has(communityExactKey(name)))) {
+      throw new ServiceError("演示社区名称已被社区或别名占用，请先重命名后再生成");
     }
-    await tx.insert(requestingTeam).values(
+    const [demoLine] = await tx
+      .insert(productLine)
+      .values({ id: "demo-product-line", name: "演示产品线" })
+      .onConflictDoNothing()
+      .returning({ id: productLine.id });
+    const demoLineId =
+      demoLine?.id ??
+      (
+        await tx
+          .select({ id: productLine.id })
+          .from(productLine)
+          .where(eq(productLine.id, "demo-product-line"))
+      )[0].id;
+    await tx.insert(community).values(
       (Object.entries(DEMO_TEAMS) as [DemoTeamKey, string][]).map(([key, name]) => ({
-        id: teamId(key),
+        id: communityId(key),
         name,
+        productLineId: demoLineId,
       })),
     );
     await tx.insert(user).values(
@@ -119,11 +134,17 @@ export async function seedDemoData(admin: ServiceUser): Promise<{ requirements: 
         roles: (DEMO_PEOPLE[key] as DemoPerson).roles ?? [],
       })),
     );
-    await tx.insert(teamMember).values(
+    await tx.insert(communityMember).values(
       people.flatMap((key) => {
         const p: DemoPerson = DEMO_PEOPLE[key];
         return p.team
-          ? [{ teamId: teamId(p.team), userId: userId(key), isLiaison: Boolean(p.liaison) }]
+          ? [
+              {
+                communityId: communityId(p.team),
+                userId: userId(key),
+                isLiaison: Boolean(p.liaison),
+              },
+            ]
           : [];
       }),
     );
@@ -147,7 +168,7 @@ export async function seedDemoData(admin: ServiceUser): Promise<{ requirements: 
       submitter,
       {
         ...script.input,
-        teamId: teamId(script.team),
+        communityId: communityId(script.team),
         watcherIds: (script.watchers ?? []).map(userId),
       },
       { submit: true, onBehalfOf: script.onBehalfOf ?? null },
@@ -260,7 +281,7 @@ export async function clearDemoData(
       .from(requirement)
       .where(
         or(
-          inArray(requirement.teamId, DEMO_TEAM_IDS),
+          inArray(requirement.communityId, DEMO_TEAM_IDS),
           like(requirement.submitterId, "demo-user-%"),
         ),
       );
@@ -285,8 +306,8 @@ export async function clearDemoData(
       // allocations, related links and notifications.
       await tx.delete(requirement).where(inArray(requirement.id, reqIds));
     }
-    await tx.delete(importJob).where(inArray(importJob.teamId, DEMO_TEAM_IDS));
-    await tx.delete(requestingTeam).where(inArray(requestingTeam.id, DEMO_TEAM_IDS));
+    await tx.delete(importJob).where(inArray(importJob.communityId, DEMO_TEAM_IDS));
+    await tx.delete(community).where(inArray(community.id, DEMO_TEAM_IDS));
 
     // A demo release that a real requirement was scheduled into stays.
     const inUse = tx

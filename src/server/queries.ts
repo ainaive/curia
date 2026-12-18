@@ -29,10 +29,10 @@ import {
   productLine,
   relatedRequirement,
   release,
-  requestingTeam,
+  community,
   requirement,
   requirementEvent,
-  teamMember,
+  communityMember,
   user,
   watcher,
 } from "@/db/schema";
@@ -57,7 +57,7 @@ const EXPORT_LIMIT = 5000;
 export interface ListFilters {
   tab: ListTab;
   status: Status[];
-  teamId: string | null;
+  communityId: string | null;
   productLineId: string | null;
   devTeamId: string | null;
   priority: Priority | null;
@@ -90,7 +90,7 @@ export function parseListFilters(params: Params): ListFilters {
   return {
     tab: oneOf(first(params.tab), LIST_TABS, "all"),
     status: statuses,
-    teamId: first(params.team) || null,
+    communityId: first(params.team) || null,
     productLineId: first(params.product) || null,
     devTeamId: first(params.devTeam) || null,
     priority: (PRIORITIES as readonly string[]).includes(priority) ? (priority as Priority) : null,
@@ -111,17 +111,20 @@ const effectivePriority = sql<Priority>`coalesce(${requirement.confirmedPriority
 
 function tabCondition(tab: ListTab, u: ServiceUser): SQL | undefined {
   const teamIds = u.teams.map((t) => t.id);
-  const liaisonTeamIds = u.teams.filter((t) => t.isLiaison).map((t) => t.id);
+  const liaisonCommunityIds = u.teams.filter((t) => t.isLiaison).map((t) => t.id);
   switch (tab) {
     case "all":
       return undefined;
     case "mine":
       return eq(requirement.submitterId, u.id);
     case "team":
-      return teamIds.length ? inArray(requirement.teamId, teamIds) : sql`false`;
+      return teamIds.length ? inArray(requirement.communityId, teamIds) : sql`false`;
     case "confirm":
-      return liaisonTeamIds.length
-        ? and(eq(requirement.status, "submitted"), inArray(requirement.teamId, liaisonTeamIds))
+      return liaisonCommunityIds.length
+        ? and(
+            eq(requirement.status, "submitted"),
+            inArray(requirement.communityId, liaisonCommunityIds),
+          )
         : sql`false`;
     case "review":
       return eq(requirement.status, "pending_review");
@@ -145,8 +148,8 @@ function visibility(viewerId: string): SQL {
 function filterConditions(f: ListFilters): SQL[] {
   const conds: SQL[] = [];
   if (f.status.length) conds.push(inArray(requirement.status, f.status));
-  if (f.teamId) conds.push(eq(requirement.teamId, f.teamId));
-  if (f.productLineId) conds.push(eq(requirement.productLineId, f.productLineId));
+  if (f.communityId) conds.push(eq(requirement.communityId, f.communityId));
+  if (f.productLineId) conds.push(eq(community.productLineId, f.productLineId));
   if (f.priority) conds.push(sql`${effectivePriority} = ${f.priority}`);
   if (f.from) conds.push(sql`${requirement.expectedDate} >= ${f.from}`);
   if (f.to) conds.push(sql`${requirement.expectedDate} <= ${f.to}`);
@@ -161,7 +164,7 @@ function filterConditions(f: ListFilters): SQL[] {
     conds.push(
       or(
         ilike(requirement.title, like),
-        ilike(requestingTeam.name, like),
+        ilike(community.name, like),
         ilike(productLine.name, like),
         ...(seq !== null ? [eq(requirement.seq, seq)] : []),
       )!,
@@ -205,14 +208,14 @@ export async function listRequirements(
         expectedDate: requirement.expectedDate,
         plusOneCount: requirement.plusOneCount,
         updatedAt: requirement.updatedAt,
-        teamName: requestingTeam.name,
+        communityName: community.name,
         productLineName: productLine.name,
         submitterName: submitter.name,
         releaseName: release.name,
       })
       .from(requirement)
-      .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
-      .leftJoin(productLine, eq(productLine.id, requirement.productLineId))
+      .innerJoin(community, eq(community.id, requirement.communityId))
+      .leftJoin(productLine, eq(productLine.id, community.productLineId))
       .innerJoin(submitter, eq(submitter.id, requirement.submitterId))
       .leftJoin(release, eq(release.id, requirement.releaseId))
       .where(where)
@@ -222,8 +225,8 @@ export async function listRequirements(
     db
       .select({ total: sql<number>`count(*)::int` })
       .from(requirement)
-      .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
-      .leftJoin(productLine, eq(productLine.id, requirement.productLineId))
+      .innerJoin(community, eq(community.id, requirement.communityId))
+      .leftJoin(productLine, eq(productLine.id, community.productLineId))
       .where(where),
     tabCounts(u),
   ]);
@@ -268,15 +271,15 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
   const [row] = await db
     .select({
       r: requirement,
-      teamName: requestingTeam.name,
+      communityName: community.name,
       productLineName: productLine.name,
       submitterName: submitter.name,
       submitterLogin: submitter.login,
       release: release,
     })
     .from(requirement)
-    .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
-    .leftJoin(productLine, eq(productLine.id, requirement.productLineId))
+    .innerJoin(community, eq(community.id, requirement.communityId))
+    .leftJoin(productLine, eq(productLine.id, community.productLineId))
     .innerJoin(submitter, eq(submitter.id, requirement.submitterId))
     .leftJoin(release, eq(release.id, requirement.releaseId))
     .where(eq(requirement.seq, seq));
@@ -316,11 +319,11 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
       .where(eq(comment.requirementId, id))
       .orderBy(asc(comment.createdAt)),
     db
-      .select({ userId: plusOne.userId, name: user.name, teamName: requestingTeam.name })
+      .select({ userId: plusOne.userId, name: user.name, communityName: community.name })
       .from(plusOne)
       .innerJoin(user, eq(user.id, plusOne.userId))
-      .leftJoin(teamMember, eq(teamMember.userId, plusOne.userId))
-      .leftJoin(requestingTeam, eq(requestingTeam.id, teamMember.teamId))
+      .leftJoin(communityMember, eq(communityMember.userId, plusOne.userId))
+      .leftJoin(community, eq(community.id, communityMember.communityId))
       .where(eq(plusOne.requirementId, id)),
     db
       .select({ userId: watcher.userId })
@@ -328,16 +331,21 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
       .where(and(eq(watcher.requirementId, id), eq(watcher.userId, viewer.id))),
     db.select().from(attachment).where(eq(attachment.requirementId, id)),
     db
-      .select({ a: allocation, teamName: devTeam.name })
+      .select({ a: allocation, devTeamName: devTeam.name })
       .from(allocation)
       .innerJoin(devTeam, eq(devTeam.id, allocation.devTeamId))
       .where(eq(allocation.requirementId, id))
       .orderBy(desc(allocation.isPrimary), asc(devTeam.name)),
     db
       .select({ id: user.id, name: user.name })
-      .from(teamMember)
-      .innerJoin(user, eq(user.id, teamMember.userId))
-      .where(and(eq(teamMember.teamId, row.r.teamId), eq(teamMember.isLiaison, true))),
+      .from(communityMember)
+      .innerJoin(user, eq(user.id, communityMember.userId))
+      .where(
+        and(
+          eq(communityMember.communityId, row.r.communityId),
+          eq(communityMember.isLiaison, true),
+        ),
+      ),
     db
       .select({
         id: requirement.id,
@@ -356,13 +364,13 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
       : Promise.resolve([]),
   ]);
 
-  const supporterTeams = new Set(supporters.map((s) => s.teamName).filter(Boolean));
+  const supporterTeams = new Set(supporters.map((s) => s.communityName).filter(Boolean));
   const uniqueSupporters = [...new Map(supporters.map((s) => [s.userId, s])).values()];
 
   return {
     ...row.r,
     code: requirementCode(row.r.seq),
-    teamName: row.teamName,
+    communityName: row.communityName,
     productLineName: row.productLineName,
     submitterName: row.submitterName,
     submitterLogin: row.submitterLogin,
@@ -371,11 +379,11 @@ export async function getRequirementByCode(code: string, viewer: ServiceUser) {
     decisions: decisions.map((x) => ({ ...x.d, deciderName: x.deciderName })),
     comments: comments.map((x) => ({ ...x.c, authorName: x.authorName })),
     supporters: uniqueSupporters,
-    supporterTeamCount: supporterTeams.size,
+    supporterCommunityCount: supporterTeams.size,
     hasPlusOned: uniqueSupporters.some((s) => s.userId === viewer.id),
     isWatching: watching.length > 0,
     attachments,
-    allocations: allocations.map((x) => ({ ...x.a, teamName: x.teamName })),
+    allocations: allocations.map((x) => ({ ...x.a, devTeamName: x.devTeamName })),
     liaisons,
     related: related.map((r) => ({ ...r, code: requirementCode(r.seq) })),
     duplicateOf: duplicateOf[0]
@@ -399,12 +407,19 @@ export async function getAttachment(id: string, viewerId: string) {
 // ---------------------------------------------------------------------------
 // Reference data
 
-export async function listRequestingTeams() {
+/** Communities with the product line each belongs to, for forms and filters. */
+export async function listCommunities() {
   return db
-    .select({ id: requestingTeam.id, name: requestingTeam.name })
-    .from(requestingTeam)
-    .where(eq(requestingTeam.archived, false))
-    .orderBy(requestingTeam.name);
+    .select({
+      id: community.id,
+      name: community.name,
+      productLineId: community.productLineId,
+      productLineName: productLine.name,
+    })
+    .from(community)
+    .innerJoin(productLine, eq(productLine.id, community.productLineId))
+    .where(eq(community.archived, false))
+    .orderBy(community.name);
 }
 
 export async function listProductLines() {
@@ -450,15 +465,15 @@ export async function similarityCandidates() {
 }
 
 /** Liaison names per team, for the "提交后将通知 …" hint. */
-export async function liaisonNamesByTeam(teamIds: string[]) {
+export async function liaisonNamesByCommunity(teamIds: string[]) {
   if (teamIds.length === 0) return {};
   const rows = await db
-    .select({ teamId: teamMember.teamId, name: user.name })
-    .from(teamMember)
-    .innerJoin(user, eq(user.id, teamMember.userId))
-    .where(and(inArray(teamMember.teamId, teamIds), eq(teamMember.isLiaison, true)));
+    .select({ communityId: communityMember.communityId, name: user.name })
+    .from(communityMember)
+    .innerJoin(user, eq(user.id, communityMember.userId))
+    .where(and(inArray(communityMember.communityId, teamIds), eq(communityMember.isLiaison, true)));
   const out: Record<string, string[]> = {};
-  for (const r of rows) (out[r.teamId] ??= []).push(r.name);
+  for (const r of rows) (out[r.communityId] ??= []).push(r.name);
   return out;
 }
 

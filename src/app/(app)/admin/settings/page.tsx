@@ -157,14 +157,14 @@ export default async function SettingsPage() {
           <section className="rounded-xl border bg-card p-5 lg:col-span-2">
             <h2 className="mb-1 text-base font-semibold">演示数据</h2>
             <p className="text-sm text-muted-foreground">
-              生成 4 个「（演示）」团队、10 位演示成员（无法登录，不发邮件）、2 个演示版本和 17
+              生成 4 个「（演示）」社区、10 位演示成员（无法登录，不发邮件）、2 个演示版本和 17
               条覆盖各状态的需求，最多推进到「已接受」，不会写入
               AtomGit。所有登录用户都能看到这些数据。
             </p>
             <p className="mt-3 text-sm">
               {demo.present ? (
                 <>
-                  当前已有演示数据：<b className="num">{demo.teams}</b> 个团队 ·{" "}
+                  当前已有演示数据：<b className="num">{demo.teams}</b> 个社区 ·{" "}
                   <b className="num">{demo.requirements}</b> 条需求
                 </>
               ) : (
@@ -187,7 +187,7 @@ export default async function SettingsPage() {
                     disabled={!demo.present}
                     className="size-4"
                   />
-                  同时删除演示团队下的所有需求（包括你在其中提交的）
+                  同时删除演示社区下的所有需求（包括你在其中提交的）
                 </label>
                 <Button type="submit" variant="destructive" disabled={!demo.present}>
                   清除演示数据

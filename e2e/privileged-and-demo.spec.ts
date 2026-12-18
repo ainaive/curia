@@ -9,7 +9,7 @@ test("a RAT member files for another team, straight into review", async ({ brows
   // linxiaowen is a RAT member in 平台架构部, filing for 支付中台.
   const rat = await signIn(browser, "linxiaowen");
   await rat.goto("/requirements/new");
-  await rat.getByLabel("所属团队").selectOption({ label: "支付中台" });
+  await rat.getByLabel("所属社区").selectOption({ label: "支付中台" });
   await expect(rat.getByText("提交后无需接口人确认，直接进入 RAT 待评审池")).toBeVisible();
   await rat.getByLabel("代谁提交").fill("支付中台 王磊");
   await rat.getByLabel("需求标题").fill(TITLE);
@@ -26,7 +26,7 @@ test("a RAT member files for another team, straight into review", async ({ brows
 
   const liaison = await signIn(browser, "chenjing");
   await liaison.goto("/notifications");
-  await expect(liaison.getByText(`RAT/管理员为你的团队提交了需求`).first()).toBeVisible();
+  await expect(liaison.getByText(`RAT/管理员为你的社区提交了需求`).first()).toBeVisible();
 
   // Leave the review pool as other specs expect it.
   await rat.getByRole("button", { name: "撤回" }).click();
@@ -40,7 +40,7 @@ test("an admin generates and clears the demo data", async ({ browser }) => {
   // A failed earlier attempt (CI retries once) can leave the data behind,
   // which disables the generate button.
   if (await admin.getByText(/当前已有演示数据/).isVisible()) {
-    await admin.getByLabel(/同时删除演示团队下的所有需求/).check();
+    await admin.getByLabel(/同时删除演示社区下的所有需求/).check();
     await admin.getByRole("button", { name: "清除演示数据" }).click();
     await expect(admin.getByText("当前没有演示数据。")).toBeVisible();
   }
@@ -52,7 +52,7 @@ test("an admin generates and clears the demo data", async ({ browser }) => {
   await expect(admin.getByRole("link", { name: "推送时检测密钥泄露并拦截" })).toBeVisible();
 
   await admin.goto("/admin/settings");
-  await admin.getByLabel(/同时删除演示团队下的所有需求/).check();
+  await admin.getByLabel(/同时删除演示社区下的所有需求/).check();
   await admin.getByRole("button", { name: "清除演示数据" }).click();
   await expect(admin.getByText(/已清除演示数据（17 条需求）/)).toBeVisible();
   await expect(admin.getByText("当前没有演示数据。")).toBeVisible();
@@ -60,7 +60,7 @@ test("an admin generates and clears the demo data", async ({ browser }) => {
 
 test("an admin action form keeps its input when the action fails", async ({ browser }) => {
   const admin = await signIn(browser, "admin");
-  await admin.goto("/admin/teams");
+  await admin.goto("/admin/communities");
   const login = admin.locator('input[name="login"]').first();
   await login.fill("@no-such-user");
   await admin.getByRole("button", { name: "添加成员" }).first().click();

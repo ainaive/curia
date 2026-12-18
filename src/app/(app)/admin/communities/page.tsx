@@ -4,45 +4,62 @@ import { PageBody, PageHeader, PageTitle } from "@/components/curia/page-header"
 import { UserAvatar } from "@/components/curia/user-avatar";
 import { Button } from "@/components/ui/button";
 import { requireAdmin } from "@/lib/auth/session";
-import { teamsWithMembers } from "@/server/planning-queries";
+import { communitiesWithMembers } from "@/server/planning-queries";
+import { listProductLines } from "@/server/queries";
 import {
-  addTeamAliasAction,
+  addCommunityAliasAction,
   addMemberAction,
-  createTeamAction,
+  createCommunityAction,
   removeMemberAction,
-  removeTeamAliasAction,
-  renameTeamAction,
+  removeCommunityAliasAction,
+  renameCommunityAction,
+  setCommunityProductLineAction,
   toggleLiaisonAction,
 } from "../actions";
 
 // Per-user and session-dependent: see the note in (app)/layout.tsx.
 export const instant = false;
 
-export const metadata: Metadata = { title: "团队与接口人" };
+export const metadata: Metadata = { title: "社区与接口人" };
 
 const inputCls = "h-9 rounded-lg border border-input bg-card px-2.5 text-sm";
 
-export default async function TeamsPage() {
+export default async function CommunitiesPage() {
   await requireAdmin();
-  const teams = await teamsWithMembers();
+  const [teams, productLines] = await Promise.all([communitiesWithMembers(), listProductLines()]);
   return (
     <>
       <PageHeader
-        help="admin#团队与接口人"
-        crumbs={[{ label: "管理" }, { label: "团队与接口人" }]}
+        help="admin#社区与接口人"
+        crumbs={[{ label: "管理" }, { label: "社区与接口人" }]}
       />
       <PageBody>
         <PageTitle
-          title="团队与接口人"
-          description="提出需求的团队及其成员。接口人负责确认或退回本团队提交的需求。团队别名用于 Excel 导入时识别同一团队的其他写法。成员需先用 AtomGit 登录一次 Curia。"
+          title="社区与接口人"
+          description="提出需求的社区及其成员，每个社区属于一条产品线。接口人负责确认或退回本社区提交的需求。社区别名用于 Excel 导入时识别同一社区的其他写法。成员需先用 AtomGit 登录一次 Curia。"
           actions={
-            <ActionForm action={createTeamAction} className="flex gap-2">
+            <ActionForm action={createCommunityAction} className="flex gap-2">
               <label className="sr-only" htmlFor="new-team">
-                团队名称
+                社区名称
               </label>
-              <input id="new-team" name="name" placeholder="新团队名称" className={inputCls} />
+              <input id="new-team" name="name" placeholder="新社区名称" className={inputCls} />
+              <label className="sr-only" htmlFor="new-team-line">
+                所属产品线
+              </label>
+              <select
+                id="new-team-line"
+                name="productLineId"
+                defaultValue={productLines[0]?.id}
+                className={inputCls}
+              >
+                {productLines.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
               <Button type="submit" className="h-9">
-                新建团队
+                新建社区
               </Button>
             </ActionForm>
           }
@@ -51,13 +68,13 @@ export default async function TeamsPage() {
           {teams.map((t) => (
             <section key={t.id} className="rounded-xl border bg-card p-5">
               <ActionForm
-                action={renameTeamAction}
+                action={renameCommunityAction}
                 resetOnSuccess={false}
                 className="flex items-center gap-2"
               >
                 <input type="hidden" name="id" value={t.id} />
                 <label className="sr-only" htmlFor={`team-${t.id}`}>
-                  团队名称
+                  社区名称
                 </label>
                 <input
                   id={`team-${t.id}`}
@@ -69,14 +86,40 @@ export default async function TeamsPage() {
                   重命名
                 </Button>
               </ActionForm>
+              <ActionForm
+                action={setCommunityProductLineAction}
+                resetOnSuccess={false}
+                className="mt-2 flex items-center gap-2 text-sm"
+              >
+                <input type="hidden" name="id" value={t.id} />
+                <label className="sr-only" htmlFor={`line-${t.id}`}>
+                  所属产品线
+                </label>
+                <span className="text-xs text-muted-foreground">产品线</span>
+                <select
+                  id={`line-${t.id}`}
+                  name="productLineId"
+                  defaultValue={t.productLineId}
+                  className={inputCls}
+                >
+                  {productLines.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <Button type="submit" variant="ghost" size="sm">
+                  保存
+                </Button>
+              </ActionForm>
               <div className="mt-3 flex flex-col gap-2 border-t pt-3">
-                <div className="text-xs font-medium text-muted-foreground">导入别名</div>
+                <div className="text-xs font-medium text-muted-foreground">社区别名</div>
                 {t.aliases.length > 0 && (
                   <div className="flex flex-wrap gap-2">
                     {t.aliases.map((a) => (
                       <ActionForm
                         key={a.id}
-                        action={removeTeamAliasAction}
+                        action={removeCommunityAliasAction}
                         resetOnSuccess={false}
                         className="inline-flex items-center gap-1.5 rounded bg-subtle px-2 py-1 text-xs"
                       >
@@ -84,7 +127,7 @@ export default async function TeamsPage() {
                         <span>{a.alias}</span>
                         <button
                           type="submit"
-                          aria-label={`删除团队别名 ${a.alias}`}
+                          aria-label={`删除社区别名 ${a.alias}`}
                           className="text-muted-foreground hover:text-destructive"
                         >
                           ×
@@ -94,12 +137,12 @@ export default async function TeamsPage() {
                   </div>
                 )}
                 <ActionForm
-                  action={addTeamAliasAction}
+                  action={addCommunityAliasAction}
                   className="flex flex-wrap items-center gap-2"
                 >
-                  <input type="hidden" name="teamId" value={t.id} />
+                  <input type="hidden" name="communityId" value={t.id} />
                   <label className="sr-only" htmlFor={`alias-${t.id}`}>
-                    团队别名
+                    社区别名
                   </label>
                   <input
                     id={`alias-${t.id}`}
@@ -124,7 +167,7 @@ export default async function TeamsPage() {
                       </span>
                     )}
                     <form action={toggleLiaisonAction} className="ml-auto">
-                      <input type="hidden" name="teamId" value={t.id} />
+                      <input type="hidden" name="communityId" value={t.id} />
                       <input type="hidden" name="userId" value={m.userId} />
                       <input type="hidden" name="value" value={String(!m.isLiaison)} />
                       <Button type="submit" variant="ghost" size="sm">
@@ -132,7 +175,7 @@ export default async function TeamsPage() {
                       </Button>
                     </form>
                     <form action={removeMemberAction}>
-                      <input type="hidden" name="teamId" value={t.id} />
+                      <input type="hidden" name="communityId" value={t.id} />
                       <input type="hidden" name="userId" value={m.userId} />
                       <Button type="submit" variant="ghost" size="sm" className="text-destructive">
                         移除
@@ -148,7 +191,7 @@ export default async function TeamsPage() {
                 action={addMemberAction}
                 className="mt-4 flex flex-wrap items-center gap-2 border-t pt-4"
               >
-                <input type="hidden" name="teamId" value={t.id} />
+                <input type="hidden" name="communityId" value={t.id} />
                 <label className="sr-only" htmlFor={`login-${t.id}`}>
                   AtomGit 用户名
                 </label>

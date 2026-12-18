@@ -6,7 +6,7 @@ import { isLiaisonUser, isRatUser, requireUser } from "@/lib/auth/session";
 import {
   listDevTeams,
   listProductLines,
-  listRequestingTeams,
+  listCommunities,
   listRequirements,
   parseListFilters,
   type ListTab,
@@ -24,7 +24,7 @@ export default async function RequirementsPage(props: PageProps<"/requirements">
   const filters = parseListFilters(params);
   const [{ rows, total, counts }, teams, productLines, devTeams] = await Promise.all([
     listRequirements(user, filters),
-    listRequestingTeams(),
+    listCommunities(),
     listProductLines(),
     listDevTeams(),
   ]);

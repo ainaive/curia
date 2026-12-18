@@ -8,9 +8,9 @@ import {
   unrecognisedValues,
   valueMappingRows,
   validateRows,
-  withoutResolvableTeamMappings,
-  teamValueMatchesAlias,
-  staleTeamMappings,
+  withoutResolvableCommunityMappings,
+  communityValueMatchesAlias,
+  staleCommunityMappings,
   type ImportContext,
   type ImportMappingInput,
   type NamedOption,
@@ -128,13 +128,12 @@ describe("values", () => {
 });
 
 const ctx: ImportContext = {
-  defaultTeamId: "t-pay",
+  defaultCommunityId: "t-pay",
   teams: [
     { id: "t-pay", name: "支付中台" },
     { id: "t-fe", name: "前端研发部" },
   ],
-  productLines: [],
-  allowedTeamIds: new Set(["t-pay"]),
+  allowedCommunityIds: new Set(["t-pay"]),
   users: [{ id: "u-wl", name: "王磊", login: "wanglei" }],
   existing: [{ id: "r-401", code: "CUR-0401", title: "MR 支持多人会签审批", description: "" }],
 };
@@ -170,7 +169,7 @@ describe("validateRows", () => {
 
     expect(by(2).outcome).toBe("ok");
     expect(by(2).values).toMatchObject({
-      teamId: "t-pay",
+      communityId: "t-pay",
       expectedDate: "2027-02-28",
       impact: "multi_team",
       urgency: "high",
@@ -248,7 +247,7 @@ describe("validateRows", () => {
       mapping,
       ctx,
     );
-    expect(v[0].errors.map((e) => e.message)).toContain("你无权为该团队导入需求");
+    expect(v[0].errors.map((e) => e.message)).toContain("你无权为该社区导入需求");
   });
 
   test("title fallback, optional date, source status and external refs", () => {
@@ -371,7 +370,7 @@ describe("validateRows", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams,
-      allowedTeamIds: new Set(teams.map((t) => t.id)),
+      allowedCommunityIds: new Set(teams.map((t) => t.id)),
     };
     const v = validateRows(
       [
@@ -381,7 +380,7 @@ describe("validateRows", () => {
       { columns: { 0: "title", 1: "team" }, values: {} },
       teamCtx,
     );
-    expect(v.map((row) => row.values.teamId)).toEqual(["t-plus", "t-sharp"]);
+    expect(v.map((row) => row.values.communityId)).toEqual(["t-plus", "t-sharp"]);
   });
 
   test("ambiguous punctuation-folded teams need a value mapping", () => {
@@ -392,7 +391,7 @@ describe("validateRows", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams,
-      allowedTeamIds: new Set(teams.map((t) => t.id)),
+      allowedCommunityIds: new Set(teams.map((t) => t.id)),
     };
     const rows = [{ rowNumber: 2, cells: ["一个新需求", "Open-Harmony"] }];
     const mapping: ImportMappingInput = { columns: { 0: "title", 1: "team" }, values: {} };
@@ -404,14 +403,14 @@ describe("validateRows", () => {
       { ...mapping, values: { team: { "Open-Harmony": "t-space" } } },
       teamCtx,
     );
-    expect(mapped[0].values.teamId).toBe("t-space");
+    expect(mapped[0].values.communityId).toBe("t-space");
   });
 
   test("team aliases resolve to the same canonical team", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams: [{ id: "t-jiuwen", name: "openJiuwen", aliases: ["openjiuwen社区"] }],
-      allowedTeamIds: new Set(["t-jiuwen"]),
+      allowedCommunityIds: new Set(["t-jiuwen"]),
     };
     const v = validateRows(
       [
@@ -422,28 +421,28 @@ describe("validateRows", () => {
       { columns: { 0: "title", 1: "team" }, values: {} },
       teamCtx,
     );
-    expect(v.map((row) => row.values.teamId)).toEqual(["t-jiuwen", "t-jiuwen", "t-jiuwen"]);
+    expect(v.map((row) => row.values.communityId)).toEqual(["t-jiuwen", "t-jiuwen", "t-jiuwen"]);
   });
 
   test("name and alias spellings for the same team do not create ambiguity", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams: [{ id: "t-jiuwen", name: "OpenJiuwen", aliases: ["Open-Jiuwen"] }],
-      allowedTeamIds: new Set(["t-jiuwen"]),
+      allowedCommunityIds: new Set(["t-jiuwen"]),
     };
     const [row] = validateRows(
       [{ rowNumber: 2, cells: ["一个团队别名需求", "Open Jiuwen"] }],
       { columns: { 0: "title", 1: "team" }, values: {} },
       teamCtx,
     );
-    expect(row.values.teamId).toBe("t-jiuwen");
+    expect(row.values.communityId).toBe("t-jiuwen");
   });
 
   test("punctuation-only aliases match exactly but never fold to other values", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams: [{ id: "t-dash", name: "Dash", aliases: ["-"] }],
-      allowedTeamIds: new Set(["t-dash"]),
+      allowedCommunityIds: new Set(["t-dash"]),
     };
     const rows = validateRows(
       [
@@ -453,31 +452,8 @@ describe("validateRows", () => {
       { columns: { 0: "title", 1: "team" }, values: {} },
       teamCtx,
     );
-    expect(rows[0].values.teamId).toBeNull();
-    expect(rows[1].values.teamId).toBe("t-dash");
-  });
-
-  test("product line values map and unknown values need a mapping", () => {
-    const productLineCtx: ImportContext = {
-      ...ctx,
-      productLines: [{ id: "pl-calc", name: "计算产品线" }],
-    };
-    const mapping: ImportMappingInput = {
-      columns: { 0: "title", 1: "team", 2: "productLine" },
-      values: {},
-    };
-    const known = validateRows(
-      [{ rowNumber: 2, cells: ["一个产品线需求", "支付中台", "计算产品线"] }],
-      mapping,
-      productLineCtx,
-    )[0];
-    expect(known.values.productLineId).toBe("pl-calc");
-    const unknownRows = [{ rowNumber: 3, cells: ["另一个产品线需求", "支付中台", "不存在产品线"] }];
-    const unknown = validateRows(unknownRows, mapping, productLineCtx)[0];
-    expect(unknown.errors.map((e) => e.field)).toContain("productLine");
-    expect(unrecognisedValues(unknownRows, mapping, productLineCtx)).toEqual({
-      productLine: ["不存在产品线"],
-    });
+    expect(rows[0].values.communityId).toBeNull();
+    expect(rows[1].values.communityId).toBe("t-dash");
   });
 
   test("a collapsed pair stays unresolved when only one of them was created", () => {
@@ -485,7 +461,7 @@ describe("validateRows", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams,
-      allowedTeamIds: new Set(["t-plus"]),
+      allowedCommunityIds: new Set(["t-plus"]),
     };
     const rows = [
       { rowNumber: 2, cells: ["一个新需求", "C++"] },
@@ -493,8 +469,8 @@ describe("validateRows", () => {
     ];
     const mapping: ImportMappingInput = { columns: { 0: "title", 1: "team" }, values: {} };
     const v = validateRows(rows, mapping, teamCtx);
-    expect(v[0].values.teamId).toBe("t-plus");
-    expect(v[1].values.teamId).toBeNull();
+    expect(v[0].values.communityId).toBe("t-plus");
+    expect(v[1].values.communityId).toBeNull();
     expect(v[1].errors[0].message).toContain("无法唯一匹配");
     expect(unrecognisedValues(rows, mapping, teamCtx)).toEqual({ team: ["C#"] });
     const mapped = validateRows(
@@ -502,7 +478,7 @@ describe("validateRows", () => {
       { ...mapping, values: { team: { "C#": "t-plus" } } },
       teamCtx,
     );
-    expect(mapped[1].values.teamId).toBe("t-plus");
+    expect(mapped[1].values.communityId).toBe("t-plus");
   });
 });
 
@@ -516,11 +492,12 @@ describe("unrecognisedValues", () => {
   });
 });
 
-describe("withoutResolvableTeamMappings", () => {
+describe("withoutResolvableCommunityMappings", () => {
   test("drops a restated mapping: the value resolves to the team it names", () => {
     const teams = [{ id: "t-old", name: "Other", aliases: ["Old-Team"] }];
     expect(
-      withoutResolvableTeamMappings({ team: { "Old Team": "t-old" } }, teams, ["Old Team"]).team,
+      withoutResolvableCommunityMappings({ team: { "Old Team": "t-old" } }, teams, ["Old Team"])
+        .team,
     ).toEqual({});
   });
 
@@ -530,7 +507,7 @@ describe("withoutResolvableTeamMappings", () => {
     // worksheet that made it ambiguous is gone. The choice still stands.
     const teams = [{ id: "t-a", name: "A_B" }];
     const values = { team: { "A B": "t-c" } };
-    expect(withoutResolvableTeamMappings(values, teams, ["A B"]).team).toEqual(values.team);
+    expect(withoutResolvableCommunityMappings(values, teams, ["A B"]).team).toEqual(values.team);
   });
 
   test("keeps manual choices for genuinely ambiguous source names", () => {
@@ -539,21 +516,23 @@ describe("withoutResolvableTeamMappings", () => {
       { id: "t-b", name: "Beta" },
     ];
     const values = { team: { "C++": "t-a", "C#": "t-b" } };
-    expect(withoutResolvableTeamMappings(values, teams, ["C++", "C#"]).team).toEqual(values.team);
+    expect(withoutResolvableCommunityMappings(values, teams, ["C++", "C#"]).team).toEqual(
+      values.team,
+    );
   });
 });
 
-describe("teamValueMatchesAlias", () => {
+describe("communityValueMatchesAlias", () => {
   test("matches exact and folded spellings, but never punctuation-only folds", () => {
-    expect(teamValueMatchesAlias("Old Team", "Old-Team")).toBe(true);
-    expect(teamValueMatchesAlias("old team", "OLD-TEAM")).toBe(true);
-    expect(teamValueMatchesAlias("C#", "无关别名")).toBe(false);
-    expect(teamValueMatchesAlias("/", "-")).toBe(false);
-    expect(teamValueMatchesAlias("-", "-")).toBe(true);
+    expect(communityValueMatchesAlias("Old Team", "Old-Team")).toBe(true);
+    expect(communityValueMatchesAlias("old team", "OLD-TEAM")).toBe(true);
+    expect(communityValueMatchesAlias("C#", "无关别名")).toBe(false);
+    expect(communityValueMatchesAlias("/", "-")).toBe(false);
+    expect(communityValueMatchesAlias("-", "-")).toBe(true);
   });
 });
 
-describe("staleTeamMappings", () => {
+describe("staleCommunityMappings", () => {
   const ab = { id: "t-a", name: "A_B" };
   const b = (aliases: string[]) => ({ id: "t-b", name: "B", aliases });
   const stale = (
@@ -561,7 +540,7 @@ describe("staleTeamMappings", () => {
     teamsWithoutChanged: NamedOption[],
     teamsAfter: NamedOption[],
     changed: string[],
-  ) => staleTeamMappings(stored, teamsWithoutChanged, teamsAfter, changed);
+  ) => staleCommunityMappings(stored, teamsWithoutChanged, teamsAfter, changed);
 
   test("flags a value the new alias now routes to another team", () => {
     expect(stale({ "Old Team": "t-stale" }, [b([])], [b(["Old-Team"])], ["Old-Team"])).toEqual([

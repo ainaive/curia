@@ -38,9 +38,9 @@ export function UploadForm({ teams }: { teams: { id: string; name: string }[] })
       }}
     >
       <label className="flex flex-col gap-1.5 text-sm font-medium">
-        导入到团队
+        导入到社区
         <select
-          name="teamId"
+          name="communityId"
           defaultValue={teams[0]?.id}
           className="h-10 rounded-lg border border-input bg-card px-3 text-sm"
         >
@@ -51,7 +51,7 @@ export function UploadForm({ teams }: { teams: { id: string; name: string }[] })
           ))}
         </select>
         <span className="text-xs font-normal text-muted-foreground">
-          表格中没有「团队」列时，所有行都归入该团队。
+          表格中没有「社区」列时，所有行都归入该社区。
         </span>
       </label>
       <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed border-input bg-subtle px-6 py-10 text-center hover:border-primary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">

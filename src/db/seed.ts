@@ -8,9 +8,22 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import type { Role } from "@/domain/model";
 import { FAKE_USERS } from "../../scripts/fake-atomgit";
+import { communityExactKey } from "@/domain/import";
+import {
+  DIZUO_PRODUCT_LINE,
+  SEED_COMMUNITIES,
+  SEED_PRODUCT_LINES,
+  type SeedCommunity,
+} from "./seed-data";
 import * as schema from "./schema";
 
-const REQUESTING_TEAMS = ["支付中台", "前端研发部", "数据平台组", "安全合规部", "平台架构部"];
+const SAMPLE_COMMUNITIES: SeedCommunity[] = [
+  "支付中台",
+  "前端研发部",
+  "数据平台组",
+  "安全合规部",
+  "平台架构部",
+].map((name) => ({ name, productLine: DIZUO_PRODUCT_LINE, aliases: [] }));
 
 const DEV_TEAMS = [
   { name: "代码仓组", repoName: "code-repo", capacity: 10 },
@@ -38,8 +51,37 @@ export async function seed(connectionString: string) {
   const pool = new Pool({ connectionString, max: 1 });
   const db = drizzle(pool, { schema });
   try {
-    for (const name of REQUESTING_TEAMS) {
-      await db.insert(schema.requestingTeam).values({ name }).onConflictDoNothing();
+    // Product lines and the communities from the requirements spreadsheet.
+    // Each community carries its product line and import aliases; existing
+    // rows are left alone so edits made in the admin pages survive a re-seed.
+    for (const name of SEED_PRODUCT_LINES) {
+      await db.insert(schema.productLine).values({ name }).onConflictDoNothing();
+    }
+    // Sample communities the e2e specs and fake users are written against.
+    for (const line of [...SAMPLE_COMMUNITIES, ...SEED_COMMUNITIES]) {
+      const [productLine] = await db
+        .select({ id: schema.productLine.id })
+        .from(schema.productLine)
+        .where(eq(schema.productLine.name, line.productLine));
+      const [community] = await db
+        .insert(schema.community)
+        .values({ name: line.name, productLineId: productLine.id })
+        .onConflictDoNothing()
+        .returning({ id: schema.community.id });
+      const communityId =
+        community?.id ??
+        (
+          await db
+            .select({ id: schema.community.id })
+            .from(schema.community)
+            .where(eq(schema.community.name, line.name))
+        )[0].id;
+      for (const alias of line.aliases) {
+        await db
+          .insert(schema.communityAlias)
+          .values({ communityId, alias, aliasKey: communityExactKey(alias) })
+          .onConflictDoNothing();
+      }
     }
     for (const t of DEV_TEAMS) {
       await db
@@ -56,8 +98,8 @@ export async function seed(connectionString: string) {
       await db.insert(schema.release).values(r).onConflictDoNothing();
     }
 
-    const teams = await db.select().from(schema.requestingTeam);
-    const teamId = (name: string) => teams.find((t) => t.name === name)!.id;
+    const teams = await db.select().from(schema.community);
+    const communityId = (name: string) => teams.find((t) => t.name === name)!.id;
 
     for (const fake of FAKE_USERS) {
       const person = PEOPLE[fake.login];
@@ -89,8 +131,12 @@ export async function seed(connectionString: string) {
       }
       if (person.team) {
         await db
-          .insert(schema.teamMember)
-          .values({ teamId: teamId(person.team), userId, isLiaison: Boolean(person.liaison) })
+          .insert(schema.communityMember)
+          .values({
+            communityId: communityId(person.team),
+            userId,
+            isLiaison: Boolean(person.liaison),
+          })
           .onConflictDoNothing();
       }
     }

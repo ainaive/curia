@@ -152,7 +152,7 @@ export default async function ReleasesPage() {
                           >
                             {i.title}
                           </Link>
-                          <span className="text-muted-foreground">· {i.teamName}</span>
+                          <span className="text-muted-foreground">· {i.communityName}</span>
                           {i.status === "delivered" && <StatusChip status="delivered" />}
                           <span className="flex flex-wrap gap-1">
                             {i.allocations.map((a) => (
@@ -165,7 +165,7 @@ export default async function ReleasesPage() {
                                     : "bg-hairline",
                                 )}
                               >
-                                {a.teamName} {formatEffort(a.effort)}
+                                {a.devTeamName} {formatEffort(a.effort)}
                               </span>
                             ))}
                           </span>
@@ -218,7 +218,7 @@ export default async function ReleasesPage() {
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
                       <span className="num">{p.code}</span>
                       <PriorityBadge priority={p.priority} />
-                      <span>{p.teamName}</span>
+                      <span>{p.communityName}</span>
                       <span className="num ml-auto">期望 {p.expectedDate?.slice(5) ?? "—"}</span>
                     </div>
                     <Link

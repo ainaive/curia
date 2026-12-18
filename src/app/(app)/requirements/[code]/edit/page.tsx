@@ -6,12 +6,11 @@ import { db } from "@/db";
 import { watcher } from "@/db/schema";
 import { canEditContent } from "@/domain/workflow";
 import { requireUser, toActor } from "@/lib/auth/session";
-import { userCanFileForAnyTeam } from "@/server/actor";
+import { userCanFileForAnyCommunity } from "@/server/actor";
 import {
   getRequirementByCode,
-  liaisonNamesByTeam,
-  listProductLines,
-  listRequestingTeams,
+  liaisonNamesByCommunity,
+  listCommunities,
   listUsersBrief,
 } from "@/server/queries";
 import { RequirementForm } from "../../requirement-form";
@@ -26,16 +25,15 @@ export default async function EditRequirementPage(props: PageProps<"/requirement
   const r = await getRequirementByCode(code, user);
   if (!r || !canEditContent(r, toActor(user))) notFound();
 
-  const privileged = userCanFileForAnyTeam(user);
-  const [allTeams, productLines, users, watchers] = await Promise.all([
-    listRequestingTeams(),
-    listProductLines(),
+  const privileged = userCanFileForAnyCommunity(user);
+  const [allTeams, users, watchers] = await Promise.all([
+    listCommunities(),
     listUsersBrief(),
     db.select({ userId: watcher.userId }).from(watcher).where(eq(watcher.requirementId, r.id)),
   ]);
   const teams = privileged
     ? allTeams
-    : allTeams.filter((t) => t.id === r.teamId || user.teams.some((m) => m.id === t.id));
+    : allTeams.filter((t) => t.id === r.communityId || user.teams.some((m) => m.id === t.id));
 
   return (
     <>
@@ -52,18 +50,16 @@ export default async function EditRequirementPage(props: PageProps<"/requirement
         <PageTitle title={`编辑 ${r.code}`} />
         <RequirementForm
           teams={teams}
-          productLines={productLines}
           users={users.filter((u) => u.id !== r.submitterId)}
-          liaisonNames={await liaisonNamesByTeam(teams.map((t) => t.id))}
+          liaisonNames={await liaisonNamesByCommunity(teams.map((t) => t.id))}
           privileged={privileged}
-          liaisonTeamIds={user.teams.filter((t) => t.isLiaison).map((t) => t.id)}
+          liaisonCommunityIds={user.teams.filter((t) => t.isLiaison).map((t) => t.id)}
           initial={{
             id: r.id,
             code: r.code,
             status: r.status,
             title: r.title,
-            teamId: r.teamId,
-            productLineId: r.productLineId ?? "",
+            communityId: r.communityId,
             type: r.type,
             modules: r.modules,
             expectedDate: r.expectedDate ?? "",

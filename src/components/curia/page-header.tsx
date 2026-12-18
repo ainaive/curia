@@ -48,7 +48,7 @@ export function PageHeader({
             type="search"
             name="q"
             aria-label="搜索需求"
-            placeholder="搜索编号、标题或团队"
+            placeholder="搜索编号、标题或社区"
             className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none"
           />
         </label>

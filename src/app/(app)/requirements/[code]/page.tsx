@@ -127,7 +127,7 @@ export default async function RequirementDetailPage(props: PageProps<"/requireme
     id: r.id,
     status: r.status,
     submitterId: r.submitterId,
-    teamId: r.teamId,
+    communityId: r.communityId,
     appealUsed: r.appealUsed,
     releaseId: r.releaseId,
   };
@@ -159,7 +159,7 @@ export default async function RequirementDetailPage(props: PageProps<"/requireme
               priority={r.confirmedPriority ?? r.suggestedPriority}
               suggested={!r.confirmedPriority}
             />
-            <span>· {r.teamName}</span>
+            <span>· {r.communityName}</span>
             {r.modules.length > 0 && (
               <span>· {r.modules.map((m) => MODULE_LABEL[m]).join("、")}</span>
             )}
@@ -389,7 +389,7 @@ export default async function RequirementDetailPage(props: PageProps<"/requireme
               extra={
                 r.plusOneCount > 0 && (
                   <span className="text-sm text-muted-foreground">
-                    {r.plusOneCount} 人 +1，来自 {r.supporterTeamCount} 个团队
+                    {r.plusOneCount} 人 +1，来自 {r.supporterCommunityCount} 个社区
                   </span>
                 )
               }
@@ -424,8 +424,8 @@ export default async function RequirementDetailPage(props: PageProps<"/requireme
               <dl className="grid grid-cols-[88px_1fr] gap-x-3 gap-y-2.5 text-sm">
                 <dt className="text-muted-foreground">提交人</dt>
                 <dd>{r.submitterName}</dd>
-                <dt className="text-muted-foreground">所属团队</dt>
-                <dd>{r.teamName}</dd>
+                <dt className="text-muted-foreground">所属社区</dt>
+                <dd>{r.communityName}</dd>
                 <dt className="text-muted-foreground">产品线</dt>
                 <dd>{r.productLineName ?? "—"}</dd>
                 <dt className="text-muted-foreground">接口人</dt>
@@ -452,7 +452,7 @@ export default async function RequirementDetailPage(props: PageProps<"/requireme
                     <dt className="text-muted-foreground">开发团队</dt>
                     <dd>
                       {activeAllocations
-                        .map((a) => `${a.teamName}${a.isPrimary ? "（主责）" : ""}`)
+                        .map((a) => `${a.devTeamName}${a.isPrimary ? "（主责）" : ""}`)
                         .join("、")}
                     </dd>
                   </>
@@ -517,7 +517,7 @@ export default async function RequirementDetailPage(props: PageProps<"/requireme
                       key={a.id}
                       className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${a.active ? "" : "opacity-60"}`}
                     >
-                      <span className="font-medium">{a.teamName}</span>
+                      <span className="font-medium">{a.devTeamName}</span>
                       {a.issueNumber && a.issueRepo ? (
                         <a
                           href={issueUrl(a.issueRepo, a.issueNumber)}

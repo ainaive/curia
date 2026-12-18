@@ -5,7 +5,7 @@
  */
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { Executor } from "@/db";
-import { notification, teamMember, user, watcher } from "@/db/schema";
+import { notification, communityMember, user, watcher } from "@/db/schema";
 import { enqueueJob } from "./jobs";
 
 export interface NotificationInput {
@@ -45,11 +45,11 @@ export async function notify(
   }
 }
 
-export async function liaisonIds(tx: Executor, teamId: string): Promise<string[]> {
+export async function liaisonIds(tx: Executor, communityId: string): Promise<string[]> {
   const rows = await tx
-    .select({ userId: teamMember.userId })
-    .from(teamMember)
-    .where(and(eq(teamMember.teamId, teamId), eq(teamMember.isLiaison, true)));
+    .select({ userId: communityMember.userId })
+    .from(communityMember)
+    .where(and(eq(communityMember.communityId, communityId), eq(communityMember.isLiaison, true)));
   return rows.map((r) => r.userId);
 }
 

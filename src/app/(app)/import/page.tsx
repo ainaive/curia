@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { isLiaisonUser, requireUser } from "@/lib/auth/session";
 import { recentImports } from "@/server/import";
-import { listRequestingTeams } from "@/server/queries";
+import { listCommunities } from "@/server/queries";
 import { UploadForm } from "./upload-form";
 
 // Per-user and session-dependent: see the note in (app)/layout.tsx.
@@ -19,7 +19,7 @@ export default async function ImportPage() {
   const user = await requireUser();
   const isAdmin = user.roles.includes("admin");
   if (!isAdmin && !isLiaisonUser(user)) notFound();
-  const [allTeams, jobs] = await Promise.all([listRequestingTeams(), recentImports(user)]);
+  const [allTeams, jobs] = await Promise.all([listCommunities(), recentImports(user)]);
   const teams = isAdmin ? allTeams : user.teams.filter((t) => t.isLiaison);
 
   return (
@@ -39,7 +39,7 @@ export default async function ImportPage() {
       <PageBody>
         <PageTitle
           title="Excel 导入"
-          description="批量导入团队需求。普通导入以「待接口人确认」进入列表；管理员导入历史台账时可按原状态导入。"
+          description="批量导入社区需求。普通导入以「待接口人确认」进入列表；管理员导入历史台账时可按原状态导入。"
         />
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           <section className="rounded-xl border bg-card p-6">

@@ -256,7 +256,7 @@ describe("reconcile deadline", () => {
     } as unknown as AtomgitClient;
 
     await expect(
-      reconcileRepo(slow, a.issueRepo!, [{ a, teamName: "代码仓" }], t0 + 60_000),
+      reconcileRepo(slow, a.issueRepo!, [{ a, devTeamName: "代码仓" }], t0 + 60_000),
     ).rejects.toThrow("时限");
     expect((await allocs(id))[0].issueState).toBe("open");
     const [state] = await db.select().from(syncState).where(eq(syncState.repo, a.issueRepo!));

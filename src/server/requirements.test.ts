@@ -7,13 +7,13 @@ import {
   job,
   notification,
   plusOne,
-  productLine,
   requirement,
   requirementEvent,
   user,
 } from "@/db/schema";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import { actorFor } from "./actor";
+import { getRequirementByCode } from "./queries";
 import {
   createRequirement,
   togglePlusOne,
@@ -84,25 +84,18 @@ describe("createRequirement", () => {
     expect((await load(r.id)).expectedDate).toBeNull();
   });
 
-  test("a product line must exist and is saved with the requirement", async () => {
-    const [line] = await db.insert(productLine).values({ name: "计算产品线" }).returning();
-    const r = await createRequirement(
-      w.submitter,
-      requirementInput(w.pay, { productLineId: line.id }),
-      { submit: true },
-    );
-    expect((await load(r.id)).productLineId).toBe(line.id);
-    await expect(
-      createRequirement(w.submitter, requirementInput(w.pay, { productLineId: "missing" }), {
-        submit: true,
-      }),
-    ).rejects.toThrow("产品线不存在");
+  test("a requirement's product line is its community's", async () => {
+    // Requirements no longer carry a product line of their own.
+    const r = await createRequirement(w.submitter, requirementInput(w.pay), { submit: true });
+    const row = await load(r.id);
+    expect("productLineId" in row).toBe(false);
+    expect((await getRequirementByCode(r.code, w.outsider))?.productLineName).toBe("底座");
   });
 
-  test("users can only file for their own teams", async () => {
+  test("users can only file for their own communities", async () => {
     await expect(
       createRequirement(w.outsider, requirementInput(w.pay), { submit: true }),
-    ).rejects.toThrow("只能为自己所在的团队提交需求");
+    ).rejects.toThrow("只能为自己所在的社区提交需求");
   });
 
   test("a liaison filing for their team skips confirmation", async () => {
@@ -117,7 +110,7 @@ describe("createRequirement", () => {
     });
     expect(r.status).toBe("pending_review");
     const row = await load(r.id);
-    expect(row).toMatchObject({ teamId: w.pay, submitterId: "rat", onBehalfOf: "王磊" });
+    expect(row).toMatchObject({ communityId: w.pay, submitterId: "rat", onBehalfOf: "王磊" });
 
     const [submitted] = await db
       .select()
@@ -263,7 +256,7 @@ describe("editing", () => {
       .from(notification)
       .where(and(eq(notification.requirementId, id), eq(notification.userId, w.liaison.id)));
     expect(notes.map((n) => n.kind)).toEqual(["needs_confirmation"]);
-    expect(notes[0].title).toContain("转到你的团队");
+    expect(notes[0].title).toContain("转到你的社区");
   });
 });
 

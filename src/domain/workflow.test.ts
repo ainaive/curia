@@ -11,12 +11,12 @@ import {
   type RequirementSnapshot,
 } from "./workflow";
 
-const submitter: Actor = { kind: "user", id: "u-sub", roles: [], liaisonTeamIds: [] };
-const liaison: Actor = { kind: "user", id: "u-lia", roles: [], liaisonTeamIds: ["t-pay"] };
-const otherLiaison: Actor = { kind: "user", id: "u-x", roles: [], liaisonTeamIds: ["t-fe"] };
-const rat: Actor = { kind: "user", id: "u-rat", roles: ["rat"], liaisonTeamIds: [] };
-const chair: Actor = { kind: "user", id: "u-chair", roles: ["rat_chair"], liaisonTeamIds: [] };
-const admin: Actor = { kind: "user", id: "u-adm", roles: ["admin"], liaisonTeamIds: [] };
+const submitter: Actor = { kind: "user", id: "u-sub", roles: [], liaisonCommunityIds: [] };
+const liaison: Actor = { kind: "user", id: "u-lia", roles: [], liaisonCommunityIds: ["t-pay"] };
+const otherLiaison: Actor = { kind: "user", id: "u-x", roles: [], liaisonCommunityIds: ["t-fe"] };
+const rat: Actor = { kind: "user", id: "u-rat", roles: ["rat"], liaisonCommunityIds: [] };
+const chair: Actor = { kind: "user", id: "u-chair", roles: ["rat_chair"], liaisonCommunityIds: [] };
+const admin: Actor = { kind: "user", id: "u-adm", roles: ["admin"], liaisonCommunityIds: [] };
 const system: Actor = { kind: "system" };
 
 function req(status: Status, extra: Partial<RequirementSnapshot> = {}): RequirementSnapshot {
@@ -24,7 +24,7 @@ function req(status: Status, extra: Partial<RequirementSnapshot> = {}): Requirem
     id: "r-1",
     status,
     submitterId: "u-sub",
-    teamId: "t-pay",
+    communityId: "t-pay",
     appealUsed: false,
     releaseId: null,
     ...extra,
