@@ -109,8 +109,9 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
 // every previously supported header keeps working (需求提交人, Submitter,
 // 提交人（AtomGit 用户名）). A lower rank is consulted only when no higher
 // one matched, which is what keeps a contact from beating a real submitter.
-// How to reach a person, not who they are. Excluded from every rank, so
-// 负责人邮箱 or 社区负责人电话 can never become the submitter.
+// How to reach a person or a community, not which one it is. Excluded from
+// the community and submitter ranks alike, so 负责人邮箱 or 提出社区电话 can
+// never be taken for either.
 const CONTACT_DETAIL = /电话|邮箱|手机|地址|微信|邮编/;
 
 // Something about the submitter that is not the submitter: a department, a
@@ -172,6 +173,7 @@ function communityColumn(headers: string[], unmapped: (index: number) => boolean
       const index = headers.findIndex(
         (h, i) =>
           unmapped(i) &&
+          !CONTACT_DETAIL.test(h) &&
           !PERSON_HEADER.test(h) &&
           aliases.some((alias) => matches(alias, h, exact)),
       );

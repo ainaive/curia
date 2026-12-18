@@ -279,6 +279,16 @@ describe("autoMapColumns", () => {
     }
   });
 
+  test("a contact-detail header is never the community", () => {
+    // 提出社区电话 holds a phone number for the community, not its name.
+    // It must not take the community slot ahead of a real community column.
+    expect(autoMapColumns(["需求标题", "提交人部门", "提出社区电话"])).toEqual({
+      0: "title",
+      1: "team",
+    });
+    expect(autoMapColumns(["需求标题", "提出社区电话"])).toEqual({ 0: "title" });
+  });
+
   test("legacy community headers still match alongside contacts and other community fields", () => {
     for (const header of ["所属部门", "申请团队", "团队（必填）"]) {
       expect(
