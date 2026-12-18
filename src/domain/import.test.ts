@@ -289,6 +289,24 @@ describe("autoMapColumns", () => {
     expect(autoMapColumns(["需求标题", "提出社区电话"])).toEqual({ 0: "title" });
   });
 
+  test("annotated submitter metadata is not the submitter", () => {
+    // 提交人部门（全称） normalises to 提交人部门全称, which no longer ends
+    // in 部门, so a suffix check misses it. It still describes the submitter.
+    expect(autoMapColumns(["需求标题", "提交人部门（全称）", "负责人"])).toEqual({
+      0: "title",
+      2: "submitter",
+    });
+  });
+
+  test("submitter-prefixed metadata is not the community by substring", () => {
+    // 提交人所属团队 contains 所属团队, a community alias, but it describes
+    // the submitter. The whole 所属部门 header is the community.
+    expect(autoMapColumns(["需求标题", "所属部门", "提交人所属团队"])).toEqual({
+      0: "title",
+      1: "team",
+    });
+  });
+
   test("legacy community headers still match alongside contacts and other community fields", () => {
     for (const header of ["所属部门", "申请团队", "团队（必填）"]) {
       expect(
