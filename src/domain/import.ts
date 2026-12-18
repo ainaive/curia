@@ -121,12 +121,16 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
 // every previously supported header keeps working (需求提交人, Submitter,
 // 提交人（AtomGit 用户名）). A lower rank is consulted only when no higher
 // one matched, which is what keeps a contact from beating a real submitter.
+// How to reach a person, not who they are. Excluded from every rank, so
+// 负责人邮箱 or 社区负责人电话 can never become the submitter.
+const CONTACT_DETAIL = /电话|邮箱|手机|地址|微信|邮编/;
+
 const SUBMITTER_RANKS: readonly { aliases: string[]; exclude?: RegExp }[] = [
   // An explicit submitter column. A column that only describes the submitter,
-  // such as 提交人部门 or 提交人邮箱, is not the person and is excluded.
+  // such as 提交人部门, is not the person and is excluded.
   {
     aliases: ["提交人", "提出人", "submitter"],
-    exclude: /^(?:提交人|提出人)(?:部门|团队|邮箱|电话|手机|账号|单位)/,
+    exclude: /^(?:提交人|提出人)(?:部门|团队|账号|单位)/,
   },
   // A person responsible for the requirement. 开发团队负责人 is a developer's
   // contact, not the requester's.
@@ -135,7 +139,7 @@ const SUBMITTER_RANKS: readonly { aliases: string[]; exclude?: RegExp }[] = [
   // details (电话, 邮箱, 地址) describe how to reach a person, not who they are.
   {
     aliases: ["联系人", "社区负责人", "社区联系人"],
-    exclude: /^开发团队|电话|邮箱|手机|地址|微信/,
+    exclude: /^开发团队/,
   },
 ];
 
@@ -152,6 +156,7 @@ function submitterColumn(headers: string[], unmapped: (index: number) => boolean
       const index = headers.findIndex(
         (h, i) =>
           unmapped(i) &&
+          !CONTACT_DETAIL.test(h) &&
           !(exclude && exclude.test(h)) &&
           aliases.some((alias) => matches(alias, h, exact)),
       );
@@ -302,14 +307,9 @@ export function autoMapColumns(
         // Even a specific community alias can appear in a person column
         // such as 提出社区联系人.
         if (field === "team" && /负责人|联系人/.test(k)) continue;
-        // Legacy sheets name the community by the submitter's department or
-        // team (提交人部门, 提交人团队). That is a community column, not a
-        // person, so it must not be skipped along with person columns.
-        const legacyCommunityColumn =
-          field === "team" && pass === "exact" && /^(?:提交人|提出人)(?:部门|团队)$/.test(k);
         const hit = HEADER_SYNONYMS[field].some((alias) =>
           pass === "exact"
-            ? key(alias) === k || legacyCommunityColumn
+            ? key(alias) === k
             : !EXACT_ONLY_HEADERS.has(alias) && k.includes(key(alias)),
         );
         if (hit) {
@@ -337,6 +337,16 @@ export function autoMapColumns(
   if (!used.has("submitter")) {
     const column = submitterColumn(keys, (i) => out[i] === undefined);
     if (column !== -1) out[column] = "submitter";
+  }
+  // Legacy sheets name the community by the submitter's department or team
+  // (提交人部门, 提交人团队). That is a community column, not a person, but
+  // only a fallback: an explicit community column such as 提出社区 always
+  // decides, whatever order the columns are in.
+  if (!used.has("team")) {
+    const column = keys.findIndex(
+      (k, i) => out[i] === undefined && /^(?:提交人|提出人)(?:部门|团队)$/.test(k),
+    );
+    if (column !== -1) out[column] = "team";
   }
   return out;
 }

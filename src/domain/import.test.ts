@@ -143,11 +143,10 @@ describe("autoMapColumns", () => {
   });
 
   test("person details and developer contacts never name the submitter", () => {
-    // A department is not a person, so it is never the submitter. It is the
-    // community when no other community column is present.
+    // A department is not a person, so it is never the submitter.
     expect(autoMapColumns(["需求标题", "提交人部门", "提出社区"])).toEqual({
       0: "title",
-      1: "team",
+      2: "team",
     });
     // Contact details about the submitter do not outrank a responsible person.
     expect(autoMapColumns(["需求标题", "负责人", "提交人邮箱", "提出社区"])).toEqual({
@@ -192,6 +191,39 @@ describe("autoMapColumns", () => {
     for (const header of ["提交人部门", "提交人团队"]) {
       expect(autoMapColumns(["需求标题", header])).toEqual({ 0: "title", 1: "team" });
     }
+  });
+
+  test("an explicit community column beats a legacy department in either order", () => {
+    // 提交人部门 is only a fallback for the community. When the sheet also
+    // names the community explicitly, that column decides regardless of
+    // which of the two comes first.
+    expect(autoMapColumns(["需求标题", "提交人部门", "提出社区", "提交人"])).toEqual({
+      0: "title",
+      2: "team",
+      3: "submitter",
+    });
+    expect(autoMapColumns(["需求标题", "提出社区", "提交人部门", "提交人"])).toEqual({
+      0: "title",
+      1: "team",
+      3: "submitter",
+    });
+  });
+
+  test("contact details never become the submitter, whatever rank they resemble", () => {
+    // 邮箱 and 电话 columns describe how to reach a person, not who raised
+    // the requirement, so they are excluded from every submitter rank.
+    expect(autoMapColumns(["需求标题", "负责人邮箱", "社区联系人"])).toEqual({
+      0: "title",
+      2: "submitter",
+    });
+    expect(autoMapColumns(["需求标题", "社区负责人电话", "社区联系人"])).toEqual({
+      0: "title",
+      2: "submitter",
+    });
+    expect(autoMapColumns(["需求标题", "需求提交人邮箱", "负责人"])).toEqual({
+      0: "title",
+      2: "submitter",
+    });
   });
 
   test("legacy community headers still match alongside contacts and other community fields", () => {
