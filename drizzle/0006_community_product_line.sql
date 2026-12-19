@@ -1,0 +1,3 @@
+ALTER TABLE "requesting_team" ADD COLUMN "product_line_id" text DEFAULT public.curia_default_product_line() NOT NULL;--> statement-breakpoint
+ALTER TABLE "requesting_team" ADD CONSTRAINT "requesting_team_product_line_id_product_line_id_fk" FOREIGN KEY ("product_line_id") REFERENCES "public"."product_line"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "requesting_team_product_line_idx" ON "requesting_team" USING btree ("product_line_id");

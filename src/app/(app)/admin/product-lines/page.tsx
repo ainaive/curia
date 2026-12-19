@@ -22,7 +22,7 @@ export default async function ProductLinesPage() {
       <PageBody>
         <PageTitle
           title="产品线"
-          description="需求上可以记录所属产品线。产品线由管理员维护，提交和编辑需求时从列表中选择。"
+          description="在「社区与接口人」中为社区选择产品线。社区提出的所有需求都归入该产品线。"
           actions={
             <ActionForm action={createProductLineAction} className="flex gap-2">
               <label className="sr-only" htmlFor="new-product-line">
@@ -66,7 +66,7 @@ export default async function ProductLinesPage() {
           ))}
           {productLines.length === 0 && (
             <p className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
-              还没有产品线。创建后，提交需求时可以选择。
+              还没有产品线。创建后，可在「社区与接口人」中为社区选择。
             </p>
           )}
         </div>

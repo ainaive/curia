@@ -20,7 +20,7 @@ import {
   devTeam,
   release,
   releaseMilestone,
-  requestingTeam,
+  community,
   requirement,
   requirementEvent,
   syncState,
@@ -43,9 +43,9 @@ function requirementUrl(code: string) {
 
 async function loadPlan(requirementId: string) {
   const [row] = await db
-    .select({ r: requirement, teamName: requestingTeam.name, rel: release })
+    .select({ r: requirement, communityName: community.name, rel: release })
     .from(requirement)
-    .innerJoin(requestingTeam, eq(requestingTeam.id, requirement.teamId))
+    .innerJoin(community, eq(community.id, requirement.communityId))
     .leftJoin(release, eq(release.id, requirement.releaseId))
     .where(eq(requirement.id, requirementId));
   if (!row) return null;
@@ -108,7 +108,7 @@ function childIssueBody(
   return [
     `> 由 Curia 同步：[${code} ${plan.r.title}](${requirementUrl(code)})`,
     "",
-    `**提出团队**：${plan.teamName} · **优先级**：${priority} · **期望交付**：${plan.r.expectedDate ?? "—"}`,
+    `**提出社区**：${plan.communityName} · **优先级**：${priority} · **期望交付**：${plan.r.expectedDate ?? "—"}`,
     `**发布版本**：${plan.rel?.name ?? "—"} · **参与团队**：${teams}`,
     `**本团队工作量**：${formatEffort(a.a.effort)} 人周${a.a.isPrimary ? "（主责团队）" : ""}`,
     "",
@@ -249,17 +249,21 @@ async function syncParentIssue(client: AtomgitClient, requirementId: string, cod
 /** Re-reads one issue (after a webhook) and records state changes. */
 export async function refreshIssue(repo: string, number: number): Promise<void> {
   const [x] = await db
-    .select({ a: allocation, teamName: devTeam.name })
+    .select({ a: allocation, devTeamName: devTeam.name })
     .from(allocation)
     .innerJoin(devTeam, eq(devTeam.id, allocation.devTeamId))
     .where(and(eq(allocation.issueRepo, repo), eq(allocation.issueNumber, number)));
   if (!x) return; // not a Curia issue
   const [owner, name] = splitRepo(repo);
   const issue = await atomgitClient().getIssue(owner, name, number);
-  await applyIssueState(x.a, x.teamName, issue);
+  await applyIssueState(x.a, x.devTeamName, issue);
 }
 
-async function applyIssueState(a: typeof allocation.$inferSelect, teamName: string, issue: Issue) {
+async function applyIssueState(
+  a: typeof allocation.$inferSelect,
+  devTeamName: string,
+  issue: Issue,
+) {
   const changed = a.issueState !== issue.state;
   await db
     .update(allocation)
@@ -269,7 +273,7 @@ async function applyIssueState(a: typeof allocation.$inferSelect, teamName: stri
     await db.insert(requirementEvent).values({
       requirementId: a.requirementId,
       action: issue.state === "closed" ? "atomgit.issue_closed" : "atomgit.issue_reopened",
-      data: { team: teamName, repo: a.issueRepo, number: a.issueNumber },
+      data: { team: devTeamName, repo: a.issueRepo, number: a.issueNumber },
     });
     await checkDelivery(a.requirementId);
   }
@@ -299,7 +303,7 @@ export async function reconcile({ budgetMs = Infinity }: { budgetMs?: number } =
   const deadline = Date.now() + budgetMs;
   const client = atomgitClient();
   const rows = await db
-    .select({ a: allocation, teamName: devTeam.name })
+    .select({ a: allocation, devTeamName: devTeam.name })
     .from(allocation)
     .innerJoin(devTeam, eq(devTeam.id, allocation.devTeamId))
     .innerJoin(requirement, eq(requirement.id, allocation.requirementId))
@@ -339,7 +343,7 @@ export async function reconcile({ budgetMs = Infinity }: { budgetMs?: number } =
 export async function reconcileRepo(
   client: AtomgitClient,
   repo: string,
-  list: { a: typeof allocation.$inferSelect; teamName: string }[],
+  list: { a: typeof allocation.$inferSelect; devTeamName: string }[],
   deadline: number,
 ): Promise<number> {
   const startedAt = new Date();
@@ -366,7 +370,7 @@ export async function reconcileRepo(
       if (Date.now() >= deadline) {
         throw new Error(`${repo} 的 Issue 状态未在时限内处理完（已处理 ${updated} 个），下次继续`);
       }
-      await applyIssueState(r.a, r.teamName, issue);
+      await applyIssueState(r.a, r.devTeamName, issue);
       updated++;
     }
   }

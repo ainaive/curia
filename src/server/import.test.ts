@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import ExcelJS from "exceljs";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
   comment,
+  community as community_table,
   importJob,
   mappingTemplate,
   notification,
   plusOne,
-  requestingTeamAlias,
+  communityAlias,
+  productLine,
   requirement,
   requirementEvent,
 } from "@/db/schema";
@@ -28,11 +31,10 @@ import {
   updateRow,
 } from "./import";
 import {
-  addTeamAlias,
-  createProductLine,
-  createRequestingTeam,
-  lockTeamNames,
-  removeTeamAlias,
+  addCommunityAlias,
+  createCommunity,
+  lockCommunityNames,
+  removeCommunityAlias,
 } from "./admin";
 import { createRequirement } from "./requirements";
 
@@ -47,7 +49,7 @@ beforeEach(async () => {
 async function startJob() {
   const { sheet } = await parseWorkbook(await buildSampleWorkbook());
   return createImportJob(w.liaison, {
-    teamId: w.pay,
+    communityId: w.pay,
     fileName: "2027Q1_支付中台需求汇总.xlsx",
     sheet,
   });
@@ -74,7 +76,7 @@ describe("import flow", () => {
   test("only liaisons of the team (or admins) can import", async () => {
     const { sheet } = await parseWorkbook(await buildSampleWorkbook());
     await expect(
-      createImportJob(w.submitter, { teamId: w.pay, fileName: "x.xlsx", sheet }),
+      createImportJob(w.submitter, { communityId: w.pay, fileName: "x.xlsx", sheet }),
     ).rejects.toThrow("接口人或管理员");
   });
 
@@ -219,13 +221,38 @@ describe("import flow", () => {
     expect(next.job.mapping.values).toEqual({ team: { 支付组: w.pay } });
   });
 
+  test("a repeated upload keeps the contact reference and uses the row's community and submitter", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet("需求表");
+    worksheet.addRow(["需求标题", "社区负责人", "所属部门", "提交人（姓名）"]);
+    worksheet.addRow(["自定义构建报告", "王磊", "前端研发部", "陈静"]);
+    const { sheet } = await parseWorkbook((await workbook.xlsx.writeBuffer()) as ArrayBuffer);
+    const upload = () =>
+      createImportJob(w.admin, { communityId: w.pay, fileName: "导入.xlsx", sheet });
+    await updateMapping(
+      w.admin,
+      await upload(),
+      { columns: { 0: "title", 1: "externalRefs" }, values: {} },
+      true,
+    );
+
+    const id = await upload();
+    const review = await getImportReview(w.admin, id);
+    expect(review.summary.ok).toBe(1);
+    expect(review.validated[0].values).toMatchObject({
+      communityId: w.fe,
+      submitterId: w.liaison.id,
+      externalRefs: [{ label: "社区负责人", value: "王磊", url: null }],
+    });
+  });
+
   test("a conflicting alias rolls back the mapping and template", async () => {
-    await addTeamAlias(w.admin, w.fe, "冲突别名");
+    await addCommunityAlias(w.admin, w.fe, "冲突别名");
     const { sheet } = await parseWorkbook(
       await buildHistoryWorkbook([["", "", "回滚团队", "E2E rollback mapping", "", "", ""]]),
     );
     const id = await createImportJob(w.admin, {
-      teamId: w.pay,
+      communityId: w.pay,
       fileName: "回滚.xlsx",
       sheet,
     });
@@ -235,7 +262,7 @@ describe("import flow", () => {
       values: { ...job.mapping.values, team: { 回滚团队: w.pay } },
     };
     await expect(
-      updateMapping(w.admin, id, mapping, true, [{ teamId: w.pay, alias: "冲突别名" }]),
+      updateMapping(w.admin, id, mapping, true, [{ communityId: w.pay, alias: "冲突别名" }]),
     ).rejects.toThrow("别名");
     const [after] = await db.select().from(importJob).where(eq(importJob.id, id));
     expect(after.status).toBe("mapping");
@@ -243,7 +270,7 @@ describe("import flow", () => {
     const templates = await db
       .select()
       .from(mappingTemplate)
-      .where(eq(mappingTemplate.teamId, w.pay));
+      .where(eq(mappingTemplate.communityId, w.pay));
     expect(templates).toEqual([]);
   });
 
@@ -253,7 +280,7 @@ describe("import flow", () => {
       await buildHistoryWorkbook([["", "", alias, "E2E template alias exclusion", "", "", ""]]),
     );
     const id = await createImportJob(w.admin, {
-      teamId: w.pay,
+      communityId: w.pay,
       fileName: "排除.xlsx",
       sheet,
     });
@@ -262,20 +289,22 @@ describe("import flow", () => {
       ...job.mapping,
       values: { ...job.mapping.values, team: { [alias]: w.pay } },
     };
-    expect(await updateMapping(w.admin, id, mapping, true, [{ teamId: w.pay, alias }])).toBe(1);
+    expect(await updateMapping(w.admin, id, mapping, true, [{ communityId: w.pay, alias }])).toBe(
+      1,
+    );
     const [template] = await db
       .select()
       .from(mappingTemplate)
-      .where(eq(mappingTemplate.teamId, w.pay));
+      .where(eq(mappingTemplate.communityId, w.pay));
     expect(template.values.team?.[alias]).toBeUndefined();
 
     const [aliasRow] = await db
       .select()
-      .from(requestingTeamAlias)
-      .where(eq(requestingTeamAlias.alias, alias));
-    await removeTeamAlias(w.admin, aliasRow.id);
+      .from(communityAlias)
+      .where(eq(communityAlias.alias, alias));
+    await removeCommunityAlias(w.admin, aliasRow.id);
     const second = await createImportJob(w.admin, {
-      teamId: w.pay,
+      communityId: w.pay,
       fileName: "排除.xlsx",
       sheet,
     });
@@ -287,16 +316,16 @@ describe("import flow", () => {
   test("promoting a raw value to an alias clears its stored template mapping", async () => {
     const raw = "模板清理团队";
     await db.insert(mappingTemplate).values({
-      teamId: w.pay,
+      communityId: w.pay,
       headers: {},
       values: { team: { [raw]: w.fe } },
       updatedById: w.admin.id,
     });
-    await addTeamAlias(w.admin, w.pay, raw);
+    await addCommunityAlias(w.admin, w.pay, raw);
     const [template] = await db
       .select()
       .from(mappingTemplate)
-      .where(eq(mappingTemplate.teamId, w.pay));
+      .where(eq(mappingTemplate.communityId, w.pay));
     expect(template.values.team?.[raw]).toBeUndefined();
   });
 
@@ -304,73 +333,73 @@ describe("import flow", () => {
     // Once the alias is gone the value resolves to nothing on its own, so
     // the manual mapping is the only thing routing it: it is not stale.
     const raw = "删除别名清理";
-    const alias = await addTeamAlias(w.admin, w.pay, raw);
+    const alias = await addCommunityAlias(w.admin, w.pay, raw);
     await db.insert(mappingTemplate).values({
-      teamId: w.pay,
+      communityId: w.pay,
       headers: {},
       values: { team: { [raw]: w.fe } },
       updatedById: w.admin.id,
     });
-    await removeTeamAlias(w.admin, alias.id);
+    await removeCommunityAlias(w.admin, alias.id);
     const [template] = await db
       .select()
       .from(mappingTemplate)
-      .where(eq(mappingTemplate.teamId, w.pay));
+      .where(eq(mappingTemplate.communityId, w.pay));
     expect(template.values.team?.[raw]).toBe(w.fe);
   });
 
   test("a current team alias wins over a stored template mapping", async () => {
     const raw = "模板冲突团队";
     await db.insert(mappingTemplate).values({
-      teamId: w.pay,
+      communityId: w.pay,
       headers: {},
       values: { team: { [raw]: w.fe } },
       updatedById: w.admin.id,
     });
     // The alias is registered through the service, which is also what clears
     // a stored entry that now contradicts it.
-    await addTeamAlias(w.admin, w.pay, raw);
+    await addCommunityAlias(w.admin, w.pay, raw);
     const { sheet } = await parseWorkbook(
       await buildHistoryWorkbook([["", "", raw, "E2E template conflict", "", "", ""]]),
     );
     const id = await createImportJob(w.admin, {
-      teamId: w.pay,
+      communityId: w.pay,
       fileName: "冲突.xlsx",
       sheet,
     });
     const review = await getImportReview(w.admin, id);
     expect(review.job.mapping.values.team?.[raw]).toBeUndefined();
-    expect(review.validated[0].values.teamId).toBe(w.pay);
+    expect(review.validated[0].values.communityId).toBe(w.pay);
   });
 
   test("alias cleanup removes only the mappings the alias matches", async () => {
     await db.insert(mappingTemplate).values({
-      teamId: w.pay,
+      communityId: w.pay,
       headers: {},
       values: { team: { Classic: w.pay, Extra: w.fe } },
       updatedById: w.admin.id,
     });
-    await addTeamAlias(w.admin, w.fe, "Classic");
+    await addCommunityAlias(w.admin, w.fe, "Classic");
     const [template] = await db
       .select()
       .from(mappingTemplate)
-      .where(eq(mappingTemplate.teamId, w.pay));
+      .where(eq(mappingTemplate.communityId, w.pay));
     expect(template.values.team).toEqual({ Extra: w.fe });
   });
 
   test("a rejected duplicate alias leaves stored mappings untouched", async () => {
-    await addTeamAlias(w.admin, w.fe, "Classic");
+    await addCommunityAlias(w.admin, w.fe, "Classic");
     await db.insert(mappingTemplate).values({
-      teamId: w.pay,
+      communityId: w.pay,
       headers: {},
       values: { team: { Classic: w.pay } },
       updatedById: w.admin.id,
     });
-    await expect(addTeamAlias(w.admin, w.fe, "Classic")).rejects.toThrow("别名");
+    await expect(addCommunityAlias(w.admin, w.fe, "Classic")).rejects.toThrow("别名");
     const [template] = await db
       .select()
       .from(mappingTemplate)
-      .where(eq(mappingTemplate.teamId, w.pay));
+      .where(eq(mappingTemplate.communityId, w.pay));
     expect(template.values.team).toEqual({ Classic: w.pay });
   });
 
@@ -378,10 +407,10 @@ describe("import flow", () => {
     // A_B and the alias A-B both fold "A B", so the sheet needs a manual
     // choice; adding or removing a second spelling of the same team must not
     // take that choice away.
-    await createRequestingTeam(w.admin, "A_B");
-    await addTeamAlias(w.admin, w.fe, "A-B");
+    await createCommunity(w.admin, "A_B", w.line);
+    await addCommunityAlias(w.admin, w.fe, "A-B");
     await db.insert(mappingTemplate).values({
-      teamId: w.pay,
+      communityId: w.pay,
       headers: {},
       values: { team: { "A B": w.pay } },
       updatedById: w.admin.id,
@@ -390,20 +419,24 @@ describe("import flow", () => {
       await buildHistoryWorkbook([["", "", "A B", "E2E ambiguous alias", "", "", ""]]),
     );
     const runImport = async () => {
-      const id = await createImportJob(w.admin, { teamId: w.pay, fileName: "歧义.xlsx", sheet });
+      const id = await createImportJob(w.admin, {
+        communityId: w.pay,
+        fileName: "歧义.xlsx",
+        sheet,
+      });
       const review = await getImportReview(w.admin, id);
-      expect(review.validated[0].values.teamId).toBe(w.pay);
+      expect(review.validated[0].values.communityId).toBe(w.pay);
       expect(review.summary.error).toBe(0);
     };
 
-    const extra = await addTeamAlias(w.admin, w.fe, "A.B");
+    const extra = await addCommunityAlias(w.admin, w.fe, "A.B");
     await runImport();
-    await removeTeamAlias(w.admin, extra.id);
+    await removeCommunityAlias(w.admin, extra.id);
     await runImport();
     const [template] = await db
       .select()
       .from(mappingTemplate)
-      .where(eq(mappingTemplate.teamId, w.pay));
+      .where(eq(mappingTemplate.communityId, w.pay));
     expect(template.values.team).toEqual({ "A B": w.pay });
   });
 
@@ -411,21 +444,21 @@ describe("import flow", () => {
     // A_B and the alias A-B both fold "A B", so the admin mapped it to a
     // third team. Deleting the alias leaves A B alone against A_B, where it
     // resolves uniquely; the stored choice must still be what routes it.
-    await createRequestingTeam(w.admin, "A_B");
-    const alias = await addTeamAlias(w.admin, w.fe, "A-B");
+    await createCommunity(w.admin, "A_B", w.line);
+    const alias = await addCommunityAlias(w.admin, w.fe, "A-B");
     await db.insert(mappingTemplate).values({
-      teamId: w.pay,
+      communityId: w.pay,
       headers: {},
       values: { team: { "A B": w.pay } },
       updatedById: w.admin.id,
     });
-    await removeTeamAlias(w.admin, alias.id);
+    await removeCommunityAlias(w.admin, alias.id);
     const { sheet } = await parseWorkbook(
       await buildHistoryWorkbook([["", "", "A B", "E2E manual choice kept", "", "", ""]]),
     );
-    const id = await createImportJob(w.admin, { teamId: w.pay, fileName: "A.xlsx", sheet });
+    const id = await createImportJob(w.admin, { communityId: w.pay, fileName: "A.xlsx", sheet });
     const review = await getImportReview(w.admin, id);
-    expect(review.validated[0].values.teamId).toBe(w.pay);
+    expect(review.validated[0].values.communityId).toBe(w.pay);
     expect(review.summary.error).toBe(0);
   });
 
@@ -434,9 +467,9 @@ describe("import flow", () => {
     // sheet needs a manual mapping for QA Test even though only one team
     // exists. Adding or removing another spelling of that team changes
     // nothing for this import, so the manual mapping must survive.
-    await createRequestingTeam(w.admin, "QA-Test");
+    await createCommunity(w.admin, "QA-Test", w.line);
     await db.insert(mappingTemplate).values({
-      teamId: w.pay,
+      communityId: w.pay,
       headers: {},
       values: { team: { "QA Test": w.pay } },
       updatedById: w.admin.id,
@@ -448,33 +481,33 @@ describe("import flow", () => {
       ]),
     );
     const runImport = async () => {
-      const id = await createImportJob(w.admin, { teamId: w.pay, fileName: "QA.xlsx", sheet });
+      const id = await createImportJob(w.admin, { communityId: w.pay, fileName: "QA.xlsx", sheet });
       const review = await getImportReview(w.admin, id);
       expect(review.summary.error).toBe(0);
-      expect(review.validated[1].values.teamId).toBe(w.pay);
+      expect(review.validated[1].values.communityId).toBe(w.pay);
     };
 
-    const alias = await addTeamAlias(w.admin, w.fe, "QA_Test");
+    const alias = await addCommunityAlias(w.admin, w.fe, "QA_Test");
     await runImport();
-    await removeTeamAlias(w.admin, alias.id);
+    await removeCommunityAlias(w.admin, alias.id);
     await runImport();
     const [template] = await db
       .select()
       .from(mappingTemplate)
-      .where(eq(mappingTemplate.teamId, w.pay));
+      .where(eq(mappingTemplate.communityId, w.pay));
     expect(template.values.team).toEqual({ "QA Test": w.pay });
   });
 
   test("an unrelated alias change keeps ambiguous manual mappings", async () => {
-    const [cpp] = await createRequestingTeam(w.admin, "C++");
+    const [cpp] = await createCommunity(w.admin, "C++", w.line);
     await db.insert(mappingTemplate).values({
-      teamId: w.pay,
+      communityId: w.pay,
       headers: {},
       values: { team: { "C#": w.fe } },
       updatedById: w.admin.id,
     });
-    const alias = await addTeamAlias(w.admin, w.pay, "无关别名");
-    await removeTeamAlias(w.admin, alias.id);
+    const alias = await addCommunityAlias(w.admin, w.pay, "无关别名");
+    await removeCommunityAlias(w.admin, alias.id);
 
     const { sheet } = await parseWorkbook(
       await buildHistoryWorkbook([
@@ -483,49 +516,49 @@ describe("import flow", () => {
       ]),
     );
     const id = await createImportJob(w.admin, {
-      teamId: w.pay,
+      communityId: w.pay,
       fileName: "歧义团队.xlsx",
       sheet,
     });
     const review = await getImportReview(w.admin, id);
     expect(review.job.mapping.values.team?.["C#"]).toBe(w.fe);
     expect(review.summary.error).toBe(0);
-    expect(review.validated.map((v) => v.values.teamId)).toEqual([cpp.id, w.fe]);
+    expect(review.validated.map((v) => v.values.communityId)).toEqual([cpp.id, w.fe]);
   });
 
   test("a fuzzy alias takes precedence over a stored template mapping", async () => {
     await db.insert(mappingTemplate).values({
-      teamId: w.pay,
+      communityId: w.pay,
       headers: {},
       values: { team: { "Old Team": w.pay } },
       updatedById: w.admin.id,
     });
-    await addTeamAlias(w.admin, w.fe, "Old-Team");
+    await addCommunityAlias(w.admin, w.fe, "Old-Team");
     const { sheet } = await parseWorkbook(
       await buildHistoryWorkbook([["", "", "Old Team", "E2E fuzzy alias template", "", "", ""]]),
     );
     const id = await createImportJob(w.admin, {
-      teamId: w.pay,
+      communityId: w.pay,
       fileName: "模糊别名.xlsx",
       sheet,
     });
     const review = await getImportReview(w.admin, id);
     expect(review.job.mapping.values.team?.["Old Team"]).toBeUndefined();
-    expect(review.validated[0].values.teamId).toBe(w.fe);
+    expect(review.validated[0].values.communityId).toBe(w.fe);
   });
 
   test("registering a fuzzy alias clears the template mappings it resolves", async () => {
     await db.insert(mappingTemplate).values({
-      teamId: w.pay,
+      communityId: w.pay,
       headers: {},
       values: { team: { "Old Team": w.pay } },
       updatedById: w.admin.id,
     });
-    await addTeamAlias(w.admin, w.fe, "Old-Team");
+    await addCommunityAlias(w.admin, w.fe, "Old-Team");
     const [template] = await db
       .select()
       .from(mappingTemplate)
-      .where(eq(mappingTemplate.teamId, w.pay));
+      .where(eq(mappingTemplate.communityId, w.pay));
     expect(template.values.team?.["Old Team"]).toBeUndefined();
   });
 
@@ -541,7 +574,7 @@ describe("import flow", () => {
       release = resolve;
     });
     const holding = db.transaction(async (tx) => {
-      await lockTeamNames(tx);
+      await lockCommunityNames(tx);
       locked();
       await held;
     });
@@ -563,7 +596,7 @@ describe("import flow", () => {
   test("historical import maps source statuses, external refs and hyperlinks", async () => {
     const { sheet } = await parseWorkbook(await buildHistoryWorkbook());
     const id = await createImportJob(w.admin, {
-      teamId: w.pay,
+      communityId: w.pay,
       fileName: "历史需求表.xlsx",
       sheet,
     });
@@ -628,7 +661,7 @@ describe("import flow", () => {
   test("completed historical rows do not notify team liaisons", async () => {
     const { sheet } = await parseWorkbook(await buildHistoryWorkbook([HISTORY_ROWS[0]]));
     const id = await createImportJob(w.admin, {
-      teamId: w.pay,
+      communityId: w.pay,
       fileName: "历史需求表.xlsx",
       sheet,
     });
@@ -646,7 +679,7 @@ describe("import flow", () => {
   test("only admins may map a source status", async () => {
     const { sheet } = await parseWorkbook(await buildHistoryWorkbook());
     const id = await createImportJob(w.liaison, {
-      teamId: w.pay,
+      communityId: w.pay,
       fileName: "历史需求表.xlsx",
       sheet,
     });
@@ -670,12 +703,12 @@ describe("import flow", () => {
   });
 
   test("an imported team alias resolves to its canonical team", async () => {
-    await addTeamAlias(w.admin, w.pay, "支付中台社区");
+    await addCommunityAlias(w.admin, w.pay, "支付中台社区");
     const { sheet } = await parseWorkbook(
       await buildHistoryWorkbook([["", "", "支付中台社区", "团队别名导入需求", "", "", ""]]),
     );
     const id = await createImportJob(w.admin, {
-      teamId: w.fe,
+      communityId: w.fe,
       fileName: "团队别名.xlsx",
       sheet,
     });
@@ -686,26 +719,110 @@ describe("import flow", () => {
       .select()
       .from(requirement)
       .where(eq(requirement.title, "团队别名导入需求"));
-    expect(row.teamId).toBe(w.pay);
+    expect(row.communityId).toBe(w.pay);
   });
 
-  test("product line mapping is written on commit", async () => {
-    const [line] = await createProductLine(w.admin, "计算产品线");
-    const { sheet } = await parseWorkbook(await buildProductLineWorkbook());
+  test("legacy template and job mappings keep community choices and ignore productLine", async () => {
+    const legacy = { team: { 旧称: w.fe }, productLine: { 旧产品线: w.line } };
+    await db.insert(mappingTemplate).values({
+      communityId: w.pay,
+      headers: JSON.parse('{"提出团队":"team","产品线":"productLine"}'),
+      values: legacy,
+    });
     const id = await createImportJob(w.admin, {
-      teamId: w.pay,
+      communityId: w.pay,
+      fileName: "旧模板.xlsx",
+      sheet: {
+        name: "旧模板",
+        header: ["需求标题", "提出团队", "产品线"],
+        rows: [{ rowNumber: 2, cells: ["导入旧数据", "旧称", "旧产品线"] }],
+      },
+    });
+    const review = await getImportReview(w.admin, id);
+    expect(review.job.mapping).toEqual({
+      columns: { 0: "title", 1: "team" },
+      values: { team: legacy.team },
+    });
+    expect(review.validated[0].values.communityId).toBe(w.fe);
+    await db
+      .update(importJob)
+      .set({
+        mapping: {
+          columns: JSON.parse('{"0":"title","1":"team","2":"productLine"}'),
+          values: legacy,
+        },
+      })
+      .where(eq(importJob.id, id));
+    expect((await getImportReview(w.admin, id)).job.mapping).toEqual(review.job.mapping);
+  });
+
+  test("a product-line column is ignored; the line comes from the community", async () => {
+    // A requirement's product line follows from its community, so a sheet's
+    // 产品线 column is no longer imported. The workbook still has one.
+    const [other] = await db.insert(productLine).values({ name: "无关产品线" }).returning();
+    const { sheet } = await parseWorkbook(
+      await buildProductLineWorkbook({ productLine: "无关产品线" }),
+    );
+    const id = await createImportJob(w.admin, {
+      communityId: w.pay,
       fileName: "产品线.xlsx",
       sheet,
     });
     const review = await getImportReview(w.admin, id);
-    expect(review.job.mapping.columns[2]).toBe("productLine");
+    expect(Object.values(review.job.mapping.columns)).not.toContain("productLine");
     expect(review.summary.error).toBe(0);
     await commitImport(w.admin, id);
     const [row] = await db
-      .select()
+      .select({ communityId: requirement.communityId })
       .from(requirement)
       .where(eq(requirement.title, "产品线导入能力"));
-    expect(row.productLineId).toBe(line.id);
+    // The community belongs to the fixture line, not to 无关产品线.
+    const [community] = await db
+      .select({ productLineId: community_table.productLineId })
+      .from(community_table)
+      .where(eq(community_table.id, row.communityId));
+    expect(community.productLineId).toBe(w.line);
+    expect(community.productLineId).not.toBe(other.id);
+  });
+
+  test("an explicit 提交人 column wins over a contact column before it", async () => {
+    // Four columns in the order a real sheet uses: the community contact
+    // comes first, but 李四 is the person who raised the requirement.
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("需求表");
+    sheet.addRow(["需求标题", "社区负责人", "提交人", "提出社区"]);
+    sheet.addRow(["联系人列在前的需求", "王磊", "陈静", "支付中台"]);
+    const { sheet: parsed } = await parseWorkbook(
+      (await workbook.xlsx.writeBuffer()) as ArrayBuffer,
+    );
+    const id = await createImportJob(w.admin, {
+      communityId: w.pay,
+      fileName: "联系人.xlsx",
+      sheet: parsed,
+    });
+    const review = await getImportReview(w.admin, id);
+    expect(review.validated[0].values.submitterId).toBe("lia");
+    expect(review.summary.error).toBe(0);
+  });
+
+  test("a contact column is not read as a community", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("需求表");
+    sheet.addRow(["需求标题", "提交人", "社区负责人"]);
+    sheet.addRow(["联系人列在后的需求", "陈静", "王磊"]);
+    const { sheet: parsed } = await parseWorkbook(
+      (await workbook.xlsx.writeBuffer()) as ArrayBuffer,
+    );
+    const id = await createImportJob(w.admin, {
+      communityId: w.pay,
+      fileName: "联系人.xlsx",
+      sheet: parsed,
+    });
+    const review = await getImportReview(w.admin, id);
+    // The community is the one chosen on upload; the contact's name was not
+    // mistaken for one.
+    expect(review.validated[0].values.communityId).toBe(w.pay);
+    expect(review.validated[0].errors).toEqual([]);
   });
 
   test("plus-one comments keep reference links", async () => {
@@ -724,7 +841,7 @@ describe("import flow", () => {
       ]),
     );
     const id = await createImportJob(w.admin, {
-      teamId: w.pay,
+      communityId: w.pay,
       fileName: "历史需求表.xlsx",
       sheet,
     });

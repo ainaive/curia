@@ -12,18 +12,12 @@ const optionalIsoDate = z.preprocess(
   isoDate.optional(),
 );
 
-const optionalId = z.preprocess(
-  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
-  z.string().min(1, "请选择有效的产品线").optional(),
-);
-
 const URGENT: readonly Urgency[] = ["high", "critical"];
 
 export const requirementInputSchema = z
   .object({
     title: z.string().trim().min(4, "标题至少 4 个字").max(60, "标题不能超过 60 字"),
-    teamId: z.string().min(1, "请选择所属团队"),
-    productLineId: optionalId,
+    communityId: z.string().min(1, "请选择所属社区"),
     type: z.enum(REQUIREMENT_TYPES, { error: "请选择需求类型" }),
     modules: z.array(z.enum(MODULES)).default([]),
     expectedDate: optionalIsoDate,
@@ -62,8 +56,7 @@ export function fieldErrors(error: z.ZodError): FieldErrors {
 export function requirementFormToObject(form: FormData) {
   return {
     title: form.get("title"),
-    teamId: form.get("teamId"),
-    productLineId: form.get("productLineId"),
+    communityId: form.get("communityId"),
     type: form.get("type") || undefined,
     modules: form.getAll("modules"),
     expectedDate: form.get("expectedDate"),
@@ -79,8 +72,7 @@ export function requirementFormToObject(form: FormData) {
 /** Typed-in requirement form fields, kept as strings so a failed form can be re-rendered. */
 export interface SubmittedRequirementForm {
   title: string;
-  teamId: string;
-  productLineId: string;
+  communityId: string;
   type: string;
   modules: string[];
   expectedDate: string;
@@ -101,8 +93,7 @@ export function submittedRequirementForm(form: FormData): SubmittedRequirementFo
   };
   return {
     title: string("title"),
-    teamId: string("teamId"),
-    productLineId: string("productLineId"),
+    communityId: string("communityId"),
     type: string("type"),
     modules: form.getAll("modules").map(String),
     expectedDate: string("expectedDate"),

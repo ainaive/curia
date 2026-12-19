@@ -7,14 +7,15 @@ import { registerWebhooks } from "@/integrations/atomgit/sync";
 import { requireAdmin } from "@/lib/auth/session";
 import { ServiceError } from "@/server/actor";
 import {
-  addTeamAlias,
-  addTeamMember,
+  addCommunityAlias,
+  addCommunityMember,
   createProductLine,
-  createRequestingTeam,
-  removeTeamAlias,
-  removeTeamMember,
+  createCommunity,
+  removeCommunityAlias,
+  removeCommunityMember,
   renameProductLine,
-  renameRequestingTeam,
+  renameCommunity,
+  setCommunityProductLine,
   saveDevTeam,
   setDevTeamArchived,
   setLiaison,
@@ -44,24 +45,41 @@ async function run(fn: () => Promise<unknown>, message: string): Promise<ActionR
   return { ok: true, message };
 }
 
-export async function createTeamAction(_: ActionResult, form: FormData) {
+export async function createCommunityAction(_: ActionResult, form: FormData) {
   const user = await requireAdmin();
-  return run(() => createRequestingTeam(user, str(form, "name")), "已创建团队");
+  return run(
+    () => createCommunity(user, str(form, "name"), str(form, "productLineId")),
+    "已创建社区",
+  );
 }
 
-export async function renameTeamAction(_: ActionResult, form: FormData) {
+export async function renameCommunityAction(_: ActionResult, form: FormData) {
   const user = await requireAdmin();
-  return run(() => renameRequestingTeam(user, str(form, "id"), str(form, "name")), "已重命名");
+  return run(() => renameCommunity(user, str(form, "id"), str(form, "name")), "已重命名");
 }
 
-export async function addTeamAliasAction(_: ActionResult, form: FormData) {
+export async function setCommunityProductLineAction(
+  _: ActionResult,
+  form: FormData,
+): Promise<ActionResult> {
   const user = await requireAdmin();
-  return run(() => addTeamAlias(user, str(form, "teamId"), str(form, "alias")), "已添加团队别名");
+  return run(
+    () => setCommunityProductLine(user, str(form, "id"), str(form, "productLineId")),
+    "已调整所属产品线",
+  );
 }
 
-export async function removeTeamAliasAction(_: ActionResult, form: FormData) {
+export async function addCommunityAliasAction(_: ActionResult, form: FormData) {
   const user = await requireAdmin();
-  return run(() => removeTeamAlias(user, str(form, "id")), "已删除团队别名");
+  return run(
+    () => addCommunityAlias(user, str(form, "communityId"), str(form, "alias")),
+    "已添加社区别名",
+  );
+}
+
+export async function removeCommunityAliasAction(_: ActionResult, form: FormData) {
+  const user = await requireAdmin();
+  return run(() => removeCommunityAlias(user, str(form, "id")), "已删除社区别名");
 }
 
 export async function createProductLineAction(_: ActionResult, form: FormData) {
@@ -78,20 +96,30 @@ export async function addMemberAction(_: ActionResult, form: FormData) {
   const user = await requireAdmin();
   return run(
     () =>
-      addTeamMember(user, str(form, "teamId"), str(form, "login"), form.get("isLiaison") === "on"),
+      addCommunityMember(
+        user,
+        str(form, "communityId"),
+        str(form, "login"),
+        form.get("isLiaison") === "on",
+      ),
     "已添加成员",
   );
 }
 
 export async function toggleLiaisonAction(form: FormData) {
   const user = await requireAdmin();
-  await setLiaison(user, str(form, "teamId"), str(form, "userId"), str(form, "value") === "true");
+  await setLiaison(
+    user,
+    str(form, "communityId"),
+    str(form, "userId"),
+    str(form, "value") === "true",
+  );
   revalidatePath("/", "layout");
 }
 
 export async function removeMemberAction(form: FormData) {
   const user = await requireAdmin();
-  await removeTeamMember(user, str(form, "teamId"), str(form, "userId"));
+  await removeCommunityMember(user, str(form, "communityId"), str(form, "userId"));
   revalidatePath("/", "layout");
 }
 

@@ -13,7 +13,6 @@ import {
   comment,
   decision,
   plusOne,
-  productLine,
   release,
   requirement,
   requirementEvent,
@@ -31,7 +30,7 @@ import {
   type AllocationInput,
   type RequirementSnapshot,
 } from "@/domain/workflow";
-import { actorFor, ServiceError, userCanFileForAnyTeam, type ServiceUser } from "./actor";
+import { actorFor, ServiceError, userCanFileForAnyCommunity, type ServiceUser } from "./actor";
 import { enqueueJob } from "./jobs";
 import { liaisonIds, notify, usersWithRole, watcherIds } from "./notify";
 import type { RequirementInput } from "./schemas";
@@ -43,7 +42,7 @@ function snapshot(row: RequirementRow): RequirementSnapshot {
     id: row.id,
     status: row.status,
     submitterId: row.submitterId,
-    teamId: row.teamId,
+    communityId: row.communityId,
     appealUsed: row.appealUsed,
     releaseId: row.releaseId,
   };
@@ -75,20 +74,10 @@ async function loadVisible(tx: Executor, user: ServiceUser, id: string) {
   assertVisible(row, user);
 }
 
-function assertTeamAllowed(user: ServiceUser, teamId: string) {
-  if (!userCanFileForAnyTeam(user) && !user.teams.some((t) => t.id === teamId)) {
-    throw new ServiceError("只能为自己所在的团队提交需求");
+function assertCommunityAllowed(user: ServiceUser, communityId: string) {
+  if (!userCanFileForAnyCommunity(user) && !user.teams.some((t) => t.id === communityId)) {
+    throw new ServiceError("只能为自己所在的社区提交需求");
   }
-}
-
-/** A requirement may name a product line, but only one that exists. */
-async function assertProductLine(tx: Executor, productLineId: string | undefined) {
-  if (!productLineId) return;
-  const [row] = await tx
-    .select({ id: productLine.id })
-    .from(productLine)
-    .where(eq(productLine.id, productLineId));
-  if (!row) throw new ServiceError("产品线不存在");
 }
 
 function scoreFields(input: Pick<RequirementInput, "value" | "impact" | "urgency">) {
@@ -110,9 +99,8 @@ export async function createRequirement(
   input: RequirementInput,
   { submit, onBehalfOf }: { submit: boolean; onBehalfOf?: string | null },
 ): Promise<{ id: string; code: string; status: RequirementRow["status"] }> {
-  assertTeamAllowed(user, input.teamId);
+  assertCommunityAllowed(user, input.communityId);
   return db.transaction(async (tx) => {
-    await assertProductLine(tx, input.productLineId);
     const [row] = await tx
       .insert(requirement)
       .values({
@@ -128,8 +116,7 @@ export async function createRequirement(
         status: "draft",
         submitterId: user.id,
         onBehalfOf: onBehalfOf ?? null,
-        teamId: input.teamId,
-        productLineId: input.productLineId ?? null,
+        communityId: input.communityId,
         expectedDate: input.expectedDate ?? null,
       })
       .returning();
@@ -160,20 +147,21 @@ export async function updateRequirement(user: ServiceUser, id: string, input: Re
     if (!canEditContent(snapshot(row), actorFor(user))) {
       throw new ServiceError("当前状态下你不能编辑此需求");
     }
-    if (input.teamId !== row.teamId) assertTeamAllowed(user, input.teamId);
-    await assertProductLine(tx, input.productLineId);
-    const changed = (
-      [
-        "title",
-        "descriptionMd",
-        "type",
-        "productLineId",
-        "expectedDate",
-        "value",
-        "impact",
-        "urgency",
-      ] as const
-    ).filter((k) => String(row[k] ?? "") !== String(input[k] ?? ""));
+    if (input.communityId !== row.communityId) assertCommunityAllowed(user, input.communityId);
+    const changed = // The community is tracked because moving a requirement also changes its
+      // product line and the liaisons responsible for confirming it.
+      (
+        [
+          "title",
+          "descriptionMd",
+          "type",
+          "communityId",
+          "expectedDate",
+          "value",
+          "impact",
+          "urgency",
+        ] as const
+      ).filter((k) => String(row[k] ?? "") !== String(input[k] ?? ""));
     await tx
       .update(requirement)
       .set({
@@ -186,8 +174,7 @@ export async function updateRequirement(user: ServiceUser, id: string, input: Re
         urgency: input.urgency,
         urgencyReason: input.urgencyReason ?? null,
         ...scoreFields(input),
-        teamId: input.teamId,
-        productLineId: input.productLineId ?? null,
+        communityId: input.communityId,
         expectedDate: input.expectedDate ?? null,
       })
       .where(eq(requirement.id, id));
@@ -200,16 +187,17 @@ export async function updateRequirement(user: ServiceUser, id: string, input: Re
     if (row.status === "scheduled") {
       await enqueueJob(tx, "atomgit.sync", { requirementId: id }, `atomgit.sync:${id}`);
     }
-    // Confirmation belongs to the current team, so a requirement moved while
-    // awaiting it would otherwise sit unseen by the team that now owns it.
-    if (row.status === "submitted" && input.teamId !== row.teamId) {
+    // Confirmation belongs to the current community, so a requirement moved
+    // while awaiting it would otherwise sit unseen by the community that now
+    // owns it.
+    if (row.status === "submitted" && input.communityId !== row.communityId) {
       await notify(
         tx,
-        await liaisonIds(tx, input.teamId),
+        await liaisonIds(tx, input.communityId),
         {
           requirementId: id,
           kind: "needs_confirmation",
-          title: `需求已转到你的团队，待你确认：${requirementCode(row.seq)} ${input.title}`,
+          title: `需求已转到你的社区，待你确认：${requirementCode(row.seq)} ${input.title}`,
         },
         { exclude: user.id },
       );
@@ -323,7 +311,7 @@ function eventData(
   switch (action.type) {
     case "submit":
     case "resubmit":
-      switch (confirmationBypass(row.teamId, actor)) {
+      switch (confirmationBypass(row.communityId, actor)) {
         case "liaison":
           return { selfConfirmed: true };
         case "privileged":
@@ -439,7 +427,7 @@ async function notifyTransition(
   const audience = async () => [
     row.submitterId,
     ...(await watcherIds(tx, row.id)),
-    ...(await liaisonIds(tx, row.teamId)),
+    ...(await liaisonIds(tx, row.communityId)),
   ];
 
   switch (action.type) {
@@ -448,7 +436,7 @@ async function notifyTransition(
       if (to === "submitted") {
         await notify(
           tx,
-          await liaisonIds(tx, row.teamId),
+          await liaisonIds(tx, row.communityId),
           {
             ...base,
             kind: "needs_confirmation",
@@ -456,15 +444,15 @@ async function notifyTransition(
           },
           opts,
         );
-      } else if (confirmationBypass(row.teamId, actor) === "privileged") {
+      } else if (confirmationBypass(row.communityId, actor) === "privileged") {
         // Nobody on the team confirmed it, so tell its liaisons it was filed in their name.
         await notify(
           tx,
-          await liaisonIds(tx, row.teamId),
+          await liaisonIds(tx, row.communityId),
           {
             ...base,
             kind: "filed_for_team",
-            title: `RAT/管理员为你的团队提交了需求，已进入待评审：${subject}`,
+            title: `RAT/管理员为你的社区提交了需求，已进入待评审：${subject}`,
           },
           opts,
         );

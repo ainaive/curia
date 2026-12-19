@@ -21,7 +21,6 @@ export const IMPORT_FIELDS = [
   "titleFallback",
   "description",
   "team",
-  "productLine",
   "expectedDate",
   "value",
   "impact",
@@ -37,8 +36,7 @@ export const IMPORT_FIELD_LABEL: Record<ImportField, string> = {
   title: "标题",
   titleFallback: "标题备用列",
   description: "描述",
-  team: "团队",
-  productLine: "产品线",
+  team: "提出社区",
   expectedDate: "期望交付日期",
   value: "业务价值",
   impact: "影响范围",
@@ -65,6 +63,9 @@ const IMPORT_TARGET_STATUS_SET = new Set<string>(IMPORT_TARGET_STATUSES);
 /** One Excel column may feed several of these fields. */
 const MULTI_COLUMN_FIELDS = new Set<ImportField>(["externalRefs"]);
 
+// Substring matches would mistake 开发团队 and 社区优先级 for the requesting community.
+const EXACT_ONLY_HEADERS = new Set(["社区", "团队", "部门"]);
+
 export const REQUIRED_FIELDS: readonly ImportField[] = ["title"];
 
 /** Header aliases, matched after removing spaces/punctuation and lower-casing. */
@@ -72,8 +73,8 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
   title: ["需求标题", "需求名称", "邮件名称", "标题", "名称", "需求", "title", "summary"],
   titleFallback: ["驺吾需求名称", "备用标题", "标题备用"],
   description: ["需求描述", "详细说明", "描述", "说明", "详情", "背景", "description"],
-  team: ["提出团队", "提出部门", "提出社区", "所属团队", "团队", "部门", "team"],
-  productLine: ["产品线", "所属产品线", "productline"],
+  // The community is matched by rank, not by this list: see communityColumn.
+  team: [],
   expectedDate: [
     "期望交付日期",
     "期望交付",
@@ -88,10 +89,131 @@ const HEADER_SYNONYMS: Record<ImportField, string[]> = {
   impact: ["影响范围", "影响面", "影响", "impact"],
   urgency: ["紧急程度", "紧急度", "紧急", "优先级", "urgency"],
   type: ["需求类型", "类型", "type"],
-  submitter: ["提交人", "负责人", "提出人", "联系人", "submitter"],
+  // Submitters are matched by rank, not by this list: see submitterColumn.
+  submitter: [],
   status: ["AtomGit需求状态", "需求状态", "状态"],
   externalRefs: ["驺吾编号", "RR单", "用户issue", "外部引用", "外部编号", "关联单号"],
 };
+
+/**
+ * Which column names the submitter, by rank. A flat "first header that
+ * matches" pass kept mis-assigning person columns: 提交人部门 took the
+ * submitter, 提交人邮箱 beat 负责人, and a developer's contact beat the
+ * community's. So the columns an explicit person column may have are ranked,
+ * and a lower rank is consulted only when no higher one exists.
+ *
+ * Details about a person (department, email, phone) never name them, and a
+ * contact is only a fallback for the submitter, never a preference over one.
+ */
+// Each rank is matched exactly, then by substring, like every other field, so
+// every previously supported header keeps working (需求提交人, Submitter,
+// 提交人（AtomGit 用户名）). A lower rank is consulted only when no higher
+// one matched, which is what keeps a contact from beating a real submitter.
+// How to reach a person or a community, not which one it is. Excluded from
+// the community and submitter ranks alike, so 负责人邮箱 or 提出社区电话 can
+// never be taken for either.
+const CONTACT_DETAIL = /电话|邮箱|手机|地址|微信|邮编/;
+
+// Something about the submitter that is not the submitter: a department, a
+// team, an account, an email address. Excluded from every rank before
+// candidates are ranked. Headers arrive normalised, so 提交人（姓名/部门） is
+// 提交人姓名部门: an explicit submitter whose annotation mentions a department
+// is still the person, which is why 姓名 anywhere in the header clears it.
+// An AtomGit account is different: 提交人（AtomGit 账号） and 提交人（AtomGit
+// 用户名） hold the login of the submitter, so they are identity, not metadata.
+const SUBMITTER_METADATA = (header: string) =>
+  !header.includes("姓名") &&
+  !/atomgit(?:账号|用户名|账户)$/.test(header) &&
+  (/部门|团队|单位|账号/.test(header) || /^submitter\s*email$/.test(header));
+
+const SUBMITTER_RANKS: readonly { aliases: string[]; exclude?: RegExp }[] = [
+  // An explicit submitter column, possibly annotated: 提交人（姓名）.
+  { aliases: ["提交人", "提出人", "submitter"] },
+  // A person responsible for the requirement. 开发团队负责人 is a developer's
+  // contact, not the requester's.
+  { aliases: ["负责人"], exclude: /^开发团队/ },
+  // A community contact, when the sheet has nobody more explicit. Contact
+  // details (电话, 邮箱, 地址) describe how to reach a person, not who they are.
+  {
+    aliases: ["联系人", "社区负责人", "社区联系人"],
+    exclude: /^开发团队/,
+  },
+];
+
+/**
+ * Which column names the community, by rank. Decided by rank rather than by
+ * column order: an explicit 提出社区 must win over a legacy 所属部门 or 申请团队
+ * whichever comes first in the sheet, and those legacy headers still serve
+ * when the sheet has nothing more explicit. Bare 社区 / 团队 / 部门 match a
+ * whole header only, so a person column such as 社区负责人 is never a community.
+ */
+const COMMUNITY_RANKS: readonly { aliases: string[]; exactOnly?: boolean }[] = [
+  { aliases: ["提出社区", "所属社区", "社区", "提出团队", "所属团队", "team"] },
+  // These name a department or team as a whole header. Matching them as
+  // substrings would read 提交人所属部门, which describes the submitter, as
+  // the community.
+  { aliases: ["提出部门", "所属部门", "申请团队", "申请部门"], exactOnly: true },
+  // Legacy sheets record the community as the submitter's department or team.
+  { aliases: ["提交人部门", "提交人团队", "提出人部门", "提出人团队"], exactOnly: true },
+  { aliases: ["团队", "部门"], exactOnly: true },
+];
+
+/** A header that names a person; it is never the community column. */
+const PERSON_HEADER = /负责人|联系人/;
+
+/** The column that names the community, or -1. Saved mappings come first and are not considered here. */
+function communityColumn(headers: string[], unmapped: (index: number) => boolean): number {
+  // A bare 社区 / 团队 / 部门 matches a whole header only, whatever rank it
+  // is in: matching it as a substring would read 社区优先级, a priority, as
+  // the community.
+  const matches = (alias: string, header: string, exact: boolean) =>
+    exact || EXACT_ONLY_HEADERS.has(alias) ? key(alias) === header : header.includes(key(alias));
+  // A header about the submitter (提交人所属团队) is not the community even
+  // though it contains a community alias. Only exact legacy headers such as
+  // 提交人部门 and 提交人团队 name the community, and those are matched above.
+  // Derived from the explicit submitter aliases so the two rules cannot
+  // drift: 需求提交人所属团队 is about the submitter even though it starts
+  // with 需求, and must not be read as a community through 所属团队.
+  const SUBMITTER_PREFIXED = new RegExp(`(?:${SUBMITTER_RANKS[0].aliases.map(key).join("|")})`);
+  for (const { aliases, exactOnly } of COMMUNITY_RANKS) {
+    for (const exact of exactOnly ? [true] : [true, false]) {
+      const index = headers.findIndex(
+        (h, i) =>
+          unmapped(i) &&
+          !CONTACT_DETAIL.test(h) &&
+          !PERSON_HEADER.test(h) &&
+          !(exact === false && SUBMITTER_PREFIXED.test(h) && SUBMITTER_METADATA(h)) &&
+          aliases.some((alias) => matches(alias, h, exact)),
+      );
+      if (index !== -1) return index;
+    }
+  }
+  return -1;
+}
+
+/** The column that names the submitter, or -1. Saved mappings come first and are not considered here. */
+function submitterColumn(headers: string[], unmapped: (index: number) => boolean): number {
+  // Headers arrive already normalised (lower-cased, punctuation stripped).
+  const matches = (alias: string, header: string, exact: boolean) =>
+    exact ? key(alias) === header : header.includes(key(alias));
+  for (const { aliases, exclude } of SUBMITTER_RANKS) {
+    // Within a rank an exact header wins over one that merely contains the
+    // alias. Ranks are consulted in order, so the rank decides precedence
+    // and the sheet's column order never does.
+    for (const exact of [true, false]) {
+      const index = headers.findIndex(
+        (h, i) =>
+          unmapped(i) &&
+          !SUBMITTER_METADATA(h) &&
+          !CONTACT_DETAIL.test(h) &&
+          !(exclude && exclude.test(h)) &&
+          aliases.some((alias) => matches(alias, h, exact)),
+      );
+      if (index !== -1) return index;
+    }
+  }
+  return -1;
+}
 
 /** Raw cell text → normalised value, for the fields with a fixed vocabulary. */
 const VALUE_SYNONYMS = {
@@ -133,7 +255,7 @@ function key(s: string): string {
 }
 
 /** Exact team-name matching ignores case and Unicode width, but not punctuation. */
-export function teamExactKey(name: string): string {
+export function communityExactKey(name: string): string {
   return name.trim().normalize("NFKC").toLowerCase();
 }
 
@@ -158,10 +280,10 @@ function makeNameResolver(options: NamedOption[], sourceNames: Iterable<string> 
     map.set(name, set);
   };
   for (const t of options) {
-    add(exact, teamExactKey(t.name), t.id);
+    add(exact, communityExactKey(t.name), t.id);
     add(fuzzy, key(t.name), t.id);
     for (const alias of t.aliases ?? []) {
-      add(exact, teamExactKey(alias), t.id);
+      add(exact, communityExactKey(alias), t.id);
       add(fuzzy, key(alias), t.id);
     }
   }
@@ -173,12 +295,12 @@ function makeNameResolver(options: NamedOption[], sourceNames: Iterable<string> 
     if (!name) continue;
     const folded = key(name);
     const keys = sourceKeys.get(folded) ?? new Set<string>();
-    keys.add(teamExactKey(name));
+    keys.add(communityExactKey(name));
     sourceKeys.set(folded, keys);
   }
   const fuzzyIsAmbiguous = (raw: string) => (sourceKeys.get(key(raw))?.size ?? 0) > 1;
   const byName = (raw: string): NameResolution => {
-    const exactIds = exact.get(teamExactKey(raw));
+    const exactIds = exact.get(communityExactKey(raw));
     if (exactIds) {
       const [id] = exactIds;
       return exactIds.size === 1 ? { id, reason: "exact" } : { id: null, reason: "ambiguous" };
@@ -224,15 +346,20 @@ export function autoMapColumns(
     }
   });
   // Exact alias matches first, then "header contains alias".
+  // Strip annotations such as 团队（必填） only for automatic matches.
+  const keys = headers.map((h) => key(h).replace(/(?:必填|选填)$/, ""));
   for (const pass of ["exact", "contains"] as const) {
-    headers.forEach((h, i) => {
-      if (out[i] !== undefined) return;
-      const k = key(h);
-      if (!k) return;
+    keys.forEach((k, i) => {
+      if (!k || out[i] !== undefined) return;
       for (const field of IMPORT_FIELDS) {
         if (!MULTI_COLUMN_FIELDS.has(field) && used.has(field)) continue;
+        // Even a specific community alias can appear in a person column
+        // such as 提出社区联系人.
+        if (field === "team" && /负责人|联系人/.test(k)) continue;
         const hit = HEADER_SYNONYMS[field].some((alias) =>
-          pass === "exact" ? key(alias) === k : k.includes(key(alias)),
+          pass === "exact"
+            ? key(alias) === k
+            : !EXACT_ONLY_HEADERS.has(alias) && k.includes(key(alias)),
         );
         if (hit) {
           out[i] = field;
@@ -252,6 +379,19 @@ export function autoMapColumns(
         used.add("title");
       }
     }
+  }
+  // The submitter is chosen by rank, after every other field has been placed,
+  // so a 提交人 column always beats a contact and a contact never beats a
+  // responsible person. Saved mappings are left alone.
+  if (!used.has("submitter")) {
+    const column = submitterColumn(keys, (i) => out[i] === undefined);
+    if (column !== -1) out[column] = "submitter";
+  }
+  // The community is chosen by rank after every other field has been placed,
+  // so an explicit 提出社区 beats a legacy department whichever comes first.
+  if (!used.has("team")) {
+    const column = communityColumn(keys, (i) => out[i] === undefined);
+    if (column !== -1) out[column] = "team";
   }
   return out;
 }
@@ -295,8 +435,7 @@ export function parseValue(raw: string): number | null {
 
 type Vocab = "impact" | "urgency" | "type";
 type VocabValue = { impact: Impact; urgency: Urgency; type: RequirementType };
-export type ValueMappingField =
-  "team" | "productLine" | "status" | "impact" | "urgency" | "type" | "value";
+export type ValueMappingField = "team" | "status" | "impact" | "urgency" | "type" | "value";
 const CANONICAL: Record<Vocab, readonly string[]> = {
   impact: IMPACTS,
   urgency: URGENCIES,
@@ -318,11 +457,10 @@ export function parseVocab<F extends Vocab>(field: F, raw: string): VocabValue[F
 
 export interface ImportContext {
   /** Team used when the sheet has no team column (the team chosen on upload). */
-  defaultTeamId: string;
+  defaultCommunityId: string;
   teams: NamedOption[];
-  productLines: NamedOption[];
   /** Teams the importer may import for (liaisons: their own; admins: all). */
-  allowedTeamIds: ReadonlySet<string>;
+  allowedCommunityIds: ReadonlySet<string>;
   users: { id: string; name: string; login: string | null }[];
   existing: (Comparable & { id: string; code: string })[];
 }
@@ -348,8 +486,7 @@ export interface ValidatedRow {
   values: {
     title: string;
     description: string;
-    teamId: string | null;
-    productLineId: string | null;
+    communityId: string | null;
     expectedDate: string | null;
     value: number;
     impact: Impact;
@@ -379,7 +516,7 @@ function cell(row: RowInput, mapping: ImportMappingInput, field: ImportField): s
   return (row.cells[Number(entry[0])] ?? "").trim();
 }
 
-export function teamSourceNames(rows: RowInput[], mapping: ImportMappingInput): string[] {
+export function communitySourceNames(rows: RowInput[], mapping: ImportMappingInput): string[] {
   return rows
     .map((row) => cell(row, mapping, "team"))
     .filter((name): name is string => Boolean(name));
@@ -398,7 +535,7 @@ export function teamSourceNames(rows: RowInput[], mapping: ImportMappingInput): 
  * alias A-B is gone), but the admin mapped it elsewhere on purpose, and the
  * worksheet that made it ambiguous is no longer available to prove it.
  */
-export function withoutResolvableTeamMappings(
+export function withoutResolvableCommunityMappings(
   values: ImportMappingInput["values"],
   teams: NamedOption[],
   sourceNames: Iterable<string>,
@@ -407,15 +544,15 @@ export function withoutResolvableTeamMappings(
   const resolve = makeNameResolver(teams, sourceNames);
   const team = Object.fromEntries(
     Object.entries(values.team).filter(
-      ([raw, teamId]) => resolve(raw).id === null || resolve(raw).id !== teamId,
+      ([raw, communityId]) => resolve(raw).id === null || resolve(raw).id !== communityId,
     ),
   );
   return { ...values, team };
 }
 
 /** True when a stored team value is spelled by this alias (exact or punctuation-folded). */
-export function teamValueMatchesAlias(raw: string, alias: string): boolean {
-  if (teamExactKey(raw) === teamExactKey(alias)) return true;
+export function communityValueMatchesAlias(raw: string, alias: string): boolean {
+  if (communityExactKey(raw) === communityExactKey(alias)) return true;
   // Punctuation-only values fold to "" and never match through folding.
   const folded = key(raw);
   return folded !== "" && folded === key(alias);
@@ -434,7 +571,7 @@ export function teamValueMatchesAlias(raw: string, alias: string): boolean {
  * first was ambiguous for the sheet all along, the second never needed the
  * alias. So are ones that stay ambiguous or resolve to nothing afterwards.
  */
-export function staleTeamMappings(
+export function staleCommunityMappings(
   stored: Record<string, string>,
   teamsWithoutChanged: NamedOption[],
   teamsAfter: NamedOption[],
@@ -444,11 +581,11 @@ export function staleTeamMappings(
   const resolveAfter = makeNameResolver(teamsAfter);
   return Object.entries(stored)
     .filter(
-      ([raw, teamId]) =>
-        changedAliases.some((alias) => teamValueMatchesAlias(raw, alias)) &&
+      ([raw, communityId]) =>
+        changedAliases.some((alias) => communityValueMatchesAlias(raw, alias)) &&
         resolveWithoutChanged(raw).id === null &&
         resolveAfter(raw).id !== null &&
-        resolveAfter(raw).id !== teamId,
+        resolveAfter(raw).id !== communityId,
     )
     .map(([raw]) => raw);
 }
@@ -478,11 +615,7 @@ export function validateRows(
   ctx: ImportContext,
   headers: string[] = [],
 ): ValidatedRow[] {
-  const resolveTeam = makeNameResolver(ctx.teams, teamSourceNames(rows, mapping));
-  const sourceProductLineNames = rows
-    .map((row) => cell(row, mapping, "productLine"))
-    .filter((name): name is string => Boolean(name));
-  const resolveProductLine = makeNameResolver(ctx.productLines, sourceProductLineNames);
+  const resolveTeam = makeNameResolver(ctx.teams, communitySourceNames(rows, mapping));
 
   const validated = rows.map((row): ValidatedRow => {
     const errors: ValidatedRow["errors"] = [];
@@ -493,38 +626,21 @@ export function validateRows(
     else if (title.length > 60) err("title", "标题超过 60 字");
 
     const teamRaw = cell(row, mapping, "team");
-    let teamId: string | null = ctx.defaultTeamId;
+    let communityId: string | null = ctx.defaultCommunityId;
     if (teamRaw !== null && teamRaw !== "") {
       const resolved = resolveTeam(teamRaw, mapping.values.team?.[teamRaw]);
-      teamId = resolved.id;
-      if (!teamId) {
+      communityId = resolved.id;
+      if (!communityId) {
         err(
           "team",
           resolved.reason === "ambiguous"
-            ? `团队「${teamRaw}」无法唯一匹配，请做值映射`
-            : `团队「${teamRaw}」无法识别`,
+            ? `社区「${teamRaw}」无法唯一匹配，请做值映射`
+            : `社区「${teamRaw}」无法识别`,
         );
       }
     }
-    if (teamId && !ctx.allowedTeamIds.has(teamId)) err("team", "你无权为该团队导入需求");
-
-    const productLineRaw = cell(row, mapping, "productLine");
-    let productLineId: string | null = null;
-    if (productLineRaw) {
-      const resolved = resolveProductLine(
-        productLineRaw,
-        mapping.values.productLine?.[productLineRaw],
-      );
-      productLineId = resolved.id;
-      if (!productLineId) {
-        err(
-          "productLine",
-          resolved.reason === "ambiguous"
-            ? `产品线「${productLineRaw}」无法唯一匹配，请做值映射`
-            : `产品线「${productLineRaw}」无法识别`,
-        );
-      }
-    }
+    if (communityId && !ctx.allowedCommunityIds.has(communityId))
+      err("team", "你无权为该社区导入需求");
 
     const dateRaw = cell(row, mapping, "expectedDate") ?? "";
     const expectedDate = dateRaw ? parseDate(dateRaw) : null;
@@ -600,8 +716,7 @@ export function validateRows(
       values: {
         title,
         description,
-        teamId,
-        productLineId,
+        communityId,
         expectedDate,
         value: value ?? DEFAULTS.value,
         impact,
@@ -671,18 +786,14 @@ export function orphanedMerges(validated: ValidatedRow[]): [number, number | nul
 export function unrecognisedValues(
   rows: RowInput[],
   mapping: ImportMappingInput,
-  ctx: Pick<ImportContext, "teams" | "productLines">,
+  ctx: Pick<ImportContext, "teams">,
 ): Partial<Record<ValueMappingField, string[]>> {
   const out: Partial<Record<ValueMappingField, string[]>> = {};
-  const sourceTeamNames = rows
+  const sourceCommunityNames = rows
     .map((row) => cell({ ...row, overrides: undefined }, mapping, "team"))
     .filter((name): name is string => Boolean(name));
-  const resolveTeam = makeNameResolver(ctx.teams, sourceTeamNames);
-  const sourceProductLineNames = rows
-    .map((row) => cell({ ...row, overrides: undefined }, mapping, "productLine"))
-    .filter((name): name is string => Boolean(name));
-  const resolveProductLine = makeNameResolver(ctx.productLines, sourceProductLineNames);
-  const fields = ["team", "productLine", "impact", "urgency", "type", "value", "status"] as const;
+  const resolveTeam = makeNameResolver(ctx.teams, sourceCommunityNames);
+  const fields = ["team", "impact", "urgency", "type", "value", "status"] as const;
   for (const field of fields) {
     const values = new Set<string>();
     for (const row of rows) {
@@ -691,11 +802,6 @@ export function unrecognisedValues(
       if (field === "status") {
         const target = mapping.values.status?.[raw];
         if (!target || !IMPORT_TARGET_STATUS_SET.has(target)) values.add(raw);
-        continue;
-      }
-      if (field === "productLine") {
-        const resolved = resolveProductLine(raw, mapping.values.productLine?.[raw]);
-        if (!resolved.id) values.add(raw);
         continue;
       }
       const v = mapped(mapping, field, raw);
@@ -725,13 +831,12 @@ export interface ValueMappingRow {
 export function valueMappingRows(
   rows: RowInput[],
   mapping: ImportMappingInput,
-  ctx: Pick<ImportContext, "teams" | "productLines">,
+  ctx: Pick<ImportContext, "teams">,
 ): ValueMappingRow[] {
   const out: ValueMappingRow[] = [];
   const seen = new Set<string>();
   const fields = new Set<ValueMappingField>([
     "team",
-    "productLine",
     "status",
     "impact",
     "urgency",

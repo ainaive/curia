@@ -53,7 +53,7 @@ export default async function ReviewPage() {
                   <StatusChip status={r.status} />
                   <PriorityBadge priority={r.suggestedPriority} suggested />
                   <span className="num">建议分 {r.suggestedScore}</span>
-                  <span>· {r.teamName}</span>
+                  <span>· {r.communityName}</span>
                   <span>· {r.submitterName}</span>
                   <span className="num">· +1 {r.plusOneCount}</span>
                   {r.appealUsed && <span className="font-medium text-late">· 申诉复审</span>}

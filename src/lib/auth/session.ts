@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { db } from "@/db";
-import { requestingTeam, teamMember } from "@/db/schema";
+import { community, communityMember } from "@/db/schema";
 import type { Role } from "@/domain/model";
 import type { UserActor } from "@/domain/workflow";
 import { auth } from "./auth";
@@ -29,11 +29,11 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     roles?: Role[] | null;
   };
   const teams = await db
-    .select({ id: requestingTeam.id, name: requestingTeam.name, isLiaison: teamMember.isLiaison })
-    .from(teamMember)
-    .innerJoin(requestingTeam, eq(requestingTeam.id, teamMember.teamId))
-    .where(eq(teamMember.userId, u.id))
-    .orderBy(requestingTeam.name);
+    .select({ id: community.id, name: community.name, isLiaison: communityMember.isLiaison })
+    .from(communityMember)
+    .innerJoin(community, eq(community.id, communityMember.communityId))
+    .where(eq(communityMember.userId, u.id))
+    .orderBy(community.name);
   return {
     id: u.id,
     name: u.name,
@@ -67,7 +67,7 @@ export function toActor(user: CurrentUser): UserActor {
     kind: "user",
     id: user.id,
     roles: user.roles,
-    liaisonTeamIds: user.teams.filter((t) => t.isLiaison).map((t) => t.id),
+    liaisonCommunityIds: user.teams.filter((t) => t.isLiaison).map((t) => t.id),
   };
 }
 
@@ -88,7 +88,7 @@ export function roleSummary(user: CurrentUser): string {
       : user.roles.includes("admin")
         ? "管理员"
         : isLiaisonUser(user)
-          ? "团队接口人"
+          ? "社区接口人"
           : "提交人";
   const team = user.teams[0]?.name;
   return team ? `${role} · ${team}` : role;

@@ -57,7 +57,7 @@ export interface DemoRequirement {
   team: DemoTeamKey;
   /** How long ago it was filed; its history is spread over that span. */
   daysAgo: number;
-  input: Omit<RequirementInput, "teamId" | "watcherIds">;
+  input: Omit<RequirementInput, "communityId" | "watcherIds">;
   onBehalfOf?: string;
   watchers?: DemoPersonKey[];
   steps: DemoStep[];

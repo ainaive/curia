@@ -1,19 +1,20 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { devTeam, job, teamMember, user } from "@/db/schema";
+import { community, devTeam, job, communityMember, productLine, user } from "@/db/schema";
 import { resetData, seedWorld, type World } from "../../test/fixtures";
 import {
-  addTeamAlias,
-  addTeamMember,
+  addCommunityAlias,
+  addCommunityMember,
   createProductLine,
   createRelease,
-  createRequestingTeam,
-  createRequestingTeams,
-  removeTeamAlias,
+  createCommunity,
+  createCommunities,
+  removeCommunityAlias,
   renameProductLine,
-  renameRequestingTeam,
+  renameCommunity,
   saveDevTeam,
+  setCommunityProductLine,
   setUserRoles,
   updateRelease,
 } from "./admin";
@@ -24,52 +25,84 @@ beforeEach(async () => {
   w = await seedWorld();
 });
 
-describe("teams", () => {
-  test("only admins manage teams, and names are unique", async () => {
-    await expect(createRequestingTeam(w.submitter, "运维 SRE")).rejects.toThrow("仅管理员");
-    await createRequestingTeam(w.admin, "运维 SRE");
-    await expect(createRequestingTeam(w.admin, "运维 SRE")).rejects.toThrow("已存在");
-    await expect(createRequestingTeam(w.admin, "运维 sre")).rejects.toThrow("已存在");
+describe("communities", () => {
+  test("only admins manage communities, and names are unique", async () => {
+    await expect(createCommunity(w.submitter, "运维 SRE", w.line)).rejects.toThrow("仅管理员");
+    await createCommunity(w.admin, "运维 SRE", w.line);
+    await expect(createCommunity(w.admin, "运维 SRE", w.line)).rejects.toThrow("已存在");
+    await expect(createCommunity(w.admin, "运维 sre", w.line)).rejects.toThrow("已存在");
   });
 
   test("members are added by AtomGit login, case-insensitively", async () => {
-    await addTeamMember(w.admin, w.fe, "@RAT", true);
+    await addCommunityMember(w.admin, w.fe, "@RAT", true);
     const [m] = await db
       .select()
-      .from(teamMember)
-      .where(and(eq(teamMember.teamId, w.fe), eq(teamMember.userId, "rat")));
+      .from(communityMember)
+      .where(and(eq(communityMember.communityId, w.fe), eq(communityMember.userId, "rat")));
     expect(m.isLiaison).toBe(true);
-    await expect(addTeamMember(w.admin, w.fe, "nobody", false)).rejects.toThrow("先登录一次");
+    await expect(addCommunityMember(w.admin, w.fe, "nobody", false)).rejects.toThrow("先登录一次");
   });
 
   test("batch creation skips case-insensitive duplicates", async () => {
-    await expect(createRequestingTeams(w.submitter, ["CANN"])).rejects.toThrow("仅管理员");
-    const result = await createRequestingTeams(w.admin, [
-      "CANN",
-      "cann",
-      "OpenHarmony",
-      "openharmony",
-    ]);
+    await expect(createCommunities(w.submitter, ["CANN"])).rejects.toThrow("仅管理员");
+    const result = await createCommunities(w.admin, ["CANN", "cann", "OpenHarmony", "openharmony"]);
     expect(result.created).toEqual(["CANN", "OpenHarmony"]);
-    expect(await createRequestingTeams(w.admin, ["cann", "openharmony"])).toEqual({ created: [] });
+    expect(await createCommunities(w.admin, ["cann", "openharmony"])).toEqual({ created: [] });
+  });
+
+  test("batch creation skips an existing community whose key matches its own alias", async () => {
+    // A community comes to share a key with its own alias by being renamed
+    // to a case variant of it. Re-submitting it from the import wizard must
+    // then skip it, not fail the batch over an alias that belongs to it, and
+    // the genuinely new communities must still be created.
+    const [existing] = await createCommunity(w.admin, "Hi-Spark", w.line);
+    await addCommunityAlias(w.admin, existing.id, "HiSpark");
+    await renameCommunity(w.admin, existing.id, "HISPARK");
+    const result = await createCommunities(w.admin, ["hispark", "CANN"]);
+    expect(result.created).toEqual(["CANN"]);
   });
 });
 
 describe("team aliases", () => {
   test("aliases are unique against team names and other aliases", async () => {
-    await expect(addTeamAlias(w.submitter, w.pay, "支付组")).rejects.toThrow("仅管理员");
-    await addTeamAlias(w.admin, w.pay, "支付组");
-    await expect(addTeamAlias(w.admin, w.fe, "支付组")).rejects.toThrow("别名");
-    await expect(addTeamAlias(w.admin, w.pay, "支付组")).rejects.toThrow("别名");
-    await expect(addTeamAlias(w.admin, w.pay, "前端研发部")).rejects.toThrow("团队");
-    await expect(createRequestingTeam(w.admin, "支付组")).rejects.toThrow("团队别名");
-    await expect(renameRequestingTeam(w.admin, w.fe, "支付组")).rejects.toThrow("团队别名");
+    await expect(addCommunityAlias(w.submitter, w.pay, "支付组")).rejects.toThrow("仅管理员");
+    await addCommunityAlias(w.admin, w.pay, "支付组");
+    await expect(addCommunityAlias(w.admin, w.fe, "支付组")).rejects.toThrow("别名");
+    await expect(addCommunityAlias(w.admin, w.pay, "支付组")).rejects.toThrow("别名");
+    await expect(addCommunityAlias(w.admin, w.pay, "前端研发部")).rejects.toThrow("社区");
+    await expect(createCommunity(w.admin, "支付组", w.line)).rejects.toThrow("社区别名");
+    await expect(renameCommunity(w.admin, w.fe, "支付组")).rejects.toThrow("社区别名");
   });
 
   test("an alias can be removed", async () => {
-    const alias = await addTeamAlias(w.admin, w.pay, "支付组");
-    await removeTeamAlias(w.admin, alias.id);
-    await addTeamAlias(w.admin, w.fe, "支付组");
+    const alias = await addCommunityAlias(w.admin, w.pay, "支付组");
+    await removeCommunityAlias(w.admin, alias.id);
+    await addCommunityAlias(w.admin, w.fe, "支付组");
+  });
+
+  test("a community may take a name that differs only in case from its own alias", async () => {
+    // Seeded communities carry case-variant aliases (Hispark for HiSpark), so
+    // renaming to that spelling must not be refused as a conflict.
+    await addCommunityAlias(w.admin, w.pay, "Hispark");
+    await renameCommunity(w.admin, w.pay, "HiSPARK");
+    const [row] = await db.select().from(community).where(eq(community.id, w.pay));
+    expect(row.name).toBe("HiSPARK");
+    // Another community's alias is still a conflict.
+    await addCommunityAlias(w.admin, w.fe, "OtherAlias");
+    await expect(renameCommunity(w.admin, w.pay, "OTHERALIAS")).rejects.toThrow("社区别名");
+  });
+});
+
+describe("community product lines", () => {
+  test("an admin moves a community to another product line", async () => {
+    const [other] = await db.insert(productLine).values({ name: "计算" }).returning();
+    await setCommunityProductLine(w.admin, w.pay, other.id);
+    const [row] = await db.select().from(community).where(eq(community.id, w.pay));
+    expect(row.productLineId).toBe(other.id);
+    await expect(setCommunityProductLine(w.admin, w.pay, "missing")).rejects.toThrow(
+      "产品线不存在",
+    );
+    await expect(setCommunityProductLine(w.submitter, w.pay, other.id)).rejects.toThrow("仅管理员");
   });
 });
 
@@ -100,6 +133,16 @@ describe("dev teams", () => {
       repo: "atomgit-dev/artifact",
       capacityPerRelease: 8,
     });
+    await expect(
+      saveDevTeam(w.admin, null, { name: "", repo: "atomgit-dev/artifact", capacityPerRelease: 8 }),
+    ).rejects.toThrow("请填写团队名称");
+    await expect(
+      saveDevTeam(w.admin, null, {
+        name: "制品组",
+        repo: "atomgit-dev/artifact",
+        capacityPerRelease: 8,
+      }),
+    ).rejects.toThrow("开发团队「制品组」已存在");
     const [t] = await db.select().from(devTeam).where(eq(devTeam.name, "制品组"));
     expect(t).toMatchObject({
       repoOwner: "atomgit-dev",

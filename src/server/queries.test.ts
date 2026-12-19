@@ -13,6 +13,7 @@ import {
 } from "@/db/schema";
 import { requirementInput, resetData, seedWorld, type World } from "../../test/fixtures";
 import { actorFor } from "./actor";
+import { setCommunityProductLine } from "./admin";
 import {
   findRequirementIdByCode,
   getAttachment,
@@ -74,30 +75,36 @@ describe("getAttachment", () => {
 });
 
 describe("product lines", () => {
-  test("a requirement keeps its product line through list, filter, search and detail", async () => {
-    const [line] = await db.insert(productLine).values({ name: "计算产品线" }).returning();
-    const withLine = await createRequirement(
-      w.submitter,
-      requirementInput(w.pay, { productLineId: line.id }),
+  test("a requirement's product line is its community's, through list, filter, search and detail", async () => {
+    // Two communities on different lines: 支付中台 stays on the fixture line,
+    // 前端研发部 moves to a new one. Each requirement follows its community.
+    const [calc] = await db.insert(productLine).values({ name: "计算产品线" }).returning();
+    await setCommunityProductLine(w.admin, w.fe, calc.id);
+    const onPay = await createRequirement(w.submitter, requirementInput(w.pay), { submit: true });
+    // The admin files for the other community; the submitter belongs to one only.
+    const onFe = await createRequirement(
+      w.admin,
+      requirementInput(w.fe, { title: "前端社区的需求" }),
       { submit: true },
     );
-    await createRequirement(w.submitter, requirementInput(w.pay, { title: "没有产品线的需求" }), {
-      submit: true,
-    });
+
     const filtered = await listRequirements(
       w.outsider,
-      parseListFilters({ tab: "all", product: line.id }),
+      parseListFilters({ tab: "all", product: calc.id }),
     );
-    expect(filtered.rows.map((r) => r.code)).toEqual([withLine.code]);
+    expect(filtered.rows.map((r) => r.code)).toEqual([onFe.code]);
     expect(filtered.rows[0].productLineName).toBe("计算产品线");
     const searched = await listRequirements(
       w.outsider,
       parseListFilters({ tab: "all", q: "计算产品线" }),
     );
-    expect(searched.rows.map((r) => r.code)).toEqual([withLine.code]);
-    expect((await getRequirementByCode(withLine.code, w.outsider))?.productLineName).toBe(
-      "计算产品线",
-    );
+    expect(searched.rows.map((r) => r.code)).toEqual([onFe.code]);
+    expect((await getRequirementByCode(onFe.code, w.outsider))?.productLineName).toBe("计算产品线");
+    expect((await getRequirementByCode(onPay.code, w.outsider))?.productLineName).toBe("底座");
+
+    // Moving the community moves every requirement it raised.
+    await setCommunityProductLine(w.admin, w.fe, w.line);
+    expect((await getRequirementByCode(onFe.code, w.outsider))?.productLineName).toBe("底座");
   });
 });
 

@@ -3,6 +3,7 @@
  * unions from src/domain/model.ts: adding a status later is a code change,
  * not an ALTER TYPE migration.
  */
+import { sql } from "drizzle-orm";
 import {
   boolean,
   date,
@@ -45,45 +46,57 @@ const updatedAt = () =>
 const userRef = (name: string) => text(name).references(() => user.id, { onDelete: "set null" });
 
 // ---------------------------------------------------------------------------
-// Teams
+// Communities and product lines
 
-/** A team that raises requirements (提出团队), e.g. 支付中台. */
-export const requestingTeam = pgTable("requesting_team", {
-  id: id(),
-  name: text("name").notNull().unique(),
-  archived: boolean("archived").default(false).notNull(),
-  createdAt: createdAt(),
-});
-
-/** An admin-maintained product line a requirement can belong to. */
+/** An admin-maintained product line; every community belongs to exactly one. */
 export const productLine = pgTable("product_line", {
   id: id(),
   name: text("name").notNull().unique(),
   createdAt: createdAt(),
 });
 
-/** Alternative spellings of a requesting team, used to match imported rows. */
-export const requestingTeamAlias = pgTable(
+/**
+ * A community that raises requirements (提出社区), e.g. openEuler. Its product
+ * line is the one every requirement it raises belongs to. Keep the 0005
+ * physical names and a default for old writers during rollout (ADR 0025).
+ */
+export const community = pgTable(
+  "requesting_team",
+  {
+    id: id(),
+    name: text("name").notNull().unique(),
+    productLineId: text("product_line_id")
+      .default(sql`public.curia_default_product_line()`)
+      .notNull()
+      .references(() => productLine.id),
+    archived: boolean("archived").default(false).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("requesting_team_product_line_idx").on(t.productLineId)],
+);
+
+/** Alternative spellings of a community, used to match imported rows. */
+export const communityAlias = pgTable(
   "requesting_team_alias",
   {
     id: id(),
-    teamId: text("team_id")
+    communityId: text("team_id")
       .notNull()
-      .references(() => requestingTeam.id, { onDelete: "cascade" }),
+      .references(() => community.id, { onDelete: "cascade" }),
     alias: text("alias").notNull(),
-    /** Case/width-normalised alias; unique so two spellings cannot target different teams. */
+    /** Case/width-normalised alias; unique so two spellings cannot target different communities. */
     aliasKey: text("alias_key").notNull().unique(),
     createdAt: createdAt(),
   },
-  (t) => [index("requesting_team_alias_team_idx").on(t.teamId)],
+  (t) => [index("requesting_team_alias_team_idx").on(t.communityId)],
 );
 
-export const teamMember = pgTable(
+export const communityMember = pgTable(
   "team_member",
   {
-    teamId: text("team_id")
+    communityId: text("team_id")
       .notNull()
-      .references(() => requestingTeam.id, { onDelete: "cascade" }),
+      .references(() => community.id, { onDelete: "cascade" }),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -91,7 +104,7 @@ export const teamMember = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
-    primaryKey({ columns: [t.teamId, t.userId] }),
+    primaryKey({ columns: [t.communityId, t.userId] }),
     index("team_member_user_idx").on(t.userId),
   ],
 );
@@ -162,10 +175,12 @@ export const requirement = pgTable(
       .references(() => user.id),
     /** Original requester's name when a liaison imported the row on their behalf. */
     onBehalfOf: text("on_behalf_of"),
-    teamId: text("team_id")
+    /** The community that raised it; its product line follows from this. */
+    communityId: text("team_id")
       .notNull()
-      .references(() => requestingTeam.id),
-    productLineId: text("product_line_id").references(() => productLine.id, {
+      .references(() => community.id),
+    /** Retained for 0005 clients only. Current reads always join through community. */
+    legacyProductLineId: text("product_line_id").references(() => productLine.id, {
       onDelete: "set null",
     }),
     expectedDate: date("expected_date", { mode: "string" }),
@@ -185,8 +200,8 @@ export const requirement = pgTable(
   },
   (t) => [
     index("requirement_status_idx").on(t.status),
-    index("requirement_team_idx").on(t.teamId),
-    index("requirement_product_line_idx").on(t.productLineId),
+    index("requirement_team_idx").on(t.communityId),
+    index("requirement_product_line_idx").on(t.legacyProductLineId),
     index("requirement_submitter_idx").on(t.submitterId),
     index("requirement_release_idx").on(t.releaseId),
   ],
@@ -355,9 +370,9 @@ export type ImportRow = RowInput;
 
 export const importJob = pgTable("import_job", {
   id: id(),
-  teamId: text("team_id")
+  communityId: text("team_id")
     .notNull()
-    .references(() => requestingTeam.id),
+    .references(() => community.id),
   createdById: userRef("created_by_id"),
   fileName: text("file_name").notNull(),
   blobUrl: text("blob_url"),
@@ -377,9 +392,9 @@ export const importJob = pgTable("import_job", {
 });
 
 export const mappingTemplate = pgTable("mapping_template", {
-  teamId: text("team_id")
+  communityId: text("team_id")
     .primaryKey()
-    .references(() => requestingTeam.id, { onDelete: "cascade" }),
+    .references(() => community.id, { onDelete: "cascade" }),
   /** Header text → field, so a template survives reordered columns. */
   headers: jsonb("headers").$type<Record<string, ImportField>>().notNull(),
   values: jsonb("values").$type<ImportMapping["values"]>().notNull(),

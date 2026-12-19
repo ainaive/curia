@@ -9,14 +9,14 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ error: "未登录" }, { status: 401 });
   const form = await request.formData();
   const file = form.get("file");
-  const teamId = String(form.get("teamId") ?? "");
+  const communityId = String(form.get("communityId") ?? "");
   if (!(file instanceof File)) return NextResponse.json({ error: "请选择文件" }, { status: 400 });
   if (file.size > MAX_IMPORT_BYTES) {
     return NextResponse.json({ error: "文件不能超过 4 MB" }, { status: 400 });
   }
   try {
     const { sheet } = await parseWorkbook(await file.arrayBuffer());
-    const id = await createImportJob(user, { teamId, fileName: file.name, sheet });
+    const id = await createImportJob(user, { communityId, fileName: file.name, sheet });
     return NextResponse.json({ id });
   } catch (error) {
     if (error instanceof ServiceError) {

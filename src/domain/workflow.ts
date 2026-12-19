@@ -16,7 +16,7 @@ export interface UserActor {
   id: string;
   roles: readonly Role[];
   /** Requesting teams this user is a liaison (接口人) for. */
-  liaisonTeamIds: readonly string[];
+  liaisonCommunityIds: readonly string[];
 }
 export interface SystemActor {
   kind: "system";
@@ -28,7 +28,7 @@ export interface RequirementSnapshot {
   id: string;
   status: Status;
   submitterId: string;
-  teamId: string;
+  communityId: string;
   appealUsed: boolean;
   releaseId: string | null;
 }
@@ -134,8 +134,8 @@ export function isRat(actor: Actor): boolean {
 export function isSubmitter(actor: Actor, req: RequirementSnapshot): boolean {
   return isUser(actor) && actor.id === req.submitterId;
 }
-export function isLiaisonOf(actor: Actor, teamId: string): boolean {
-  return isUser(actor) && actor.liaisonTeamIds.includes(teamId);
+export function isLiaisonOfCommunity(actor: Actor, communityId: string): boolean {
+  return isUser(actor) && actor.liaisonCommunityIds.includes(communityId);
 }
 
 /** Whether `actor` is allowed to attempt `type` on `req` (ignores payload). */
@@ -148,9 +148,9 @@ export function can(req: RequirementSnapshot, type: ActionType, actor: Actor): b
       return isSubmitter(actor, req);
     case "confirm":
     case "return":
-      return isLiaisonOf(actor, req.teamId) || isAdmin(actor);
+      return isLiaisonOfCommunity(actor, req.communityId) || isAdmin(actor);
     case "supplement":
-      return isSubmitter(actor, req) || isLiaisonOf(actor, req.teamId);
+      return isSubmitter(actor, req) || isLiaisonOfCommunity(actor, req.communityId);
     case "decide":
       return isRat(actor);
     case "resume":
@@ -226,19 +226,22 @@ function validateAllocations(allocations: AllocationInput[] | undefined): string
 }
 
 /**
- * Why a submission for `teamId` may skip the liaison's confirmation, or null
+ * Why a submission for `communityId` may skip the liaison's confirmation, or null
  * when it may not: the team's own liaison confirms by submitting, and RAT
  * members and admins (who may file for any team) vouch for what they file.
  */
-export function confirmationBypass(teamId: string, actor: Actor): "liaison" | "privileged" | null {
-  if (isLiaisonOf(actor, teamId)) return "liaison";
+export function confirmationBypass(
+  communityId: string,
+  actor: Actor,
+): "liaison" | "privileged" | null {
+  if (isLiaisonOfCommunity(actor, communityId)) return "liaison";
   if (isRat(actor) || isAdmin(actor)) return "privileged";
   return null;
 }
 
 /** The status a submission lands in; the history records any bypass. */
 function submissionTarget(req: RequirementSnapshot, actor: Actor): Status {
-  return confirmationBypass(req.teamId, actor) ? "pending_review" : "submitted";
+  return confirmationBypass(req.communityId, actor) ? "pending_review" : "submitted";
 }
 
 export function transition(

@@ -9,7 +9,7 @@ import { PAGE_SIZE, today, type ListFilters, type ListRow, type ListTab } from "
 const TAB_LABEL: Record<ListTab, string> = {
   all: "全部",
   mine: "我提交的",
-  team: "我的团队",
+  team: "我的社区",
   confirm: "待我确认",
   review: "待评审",
   overdue: "已逾期",
@@ -21,7 +21,7 @@ export function listHref(f: ListFilters, patch: Partial<Record<string, string | 
   const base: Record<string, string | null> = {
     tab: f.tab === "all" ? null : f.tab,
     status: f.status.join(",") || null,
-    team: f.teamId,
+    team: f.communityId,
     product: f.productLineId,
     devTeam: f.devTeamId,
     priority: f.priority,
@@ -105,10 +105,15 @@ export function FilterBar({
         ))}
       </select>
       <label className="sr-only" htmlFor="f-team">
-        提出团队
+        提出社区
       </label>
-      <select id="f-team" name="team" defaultValue={filters.teamId ?? ""} className={selectCls}>
-        <option value="">提出团队：全部</option>
+      <select
+        id="f-team"
+        name="team"
+        defaultValue={filters.communityId ?? ""}
+        className={selectCls}
+      >
+        <option value="">提出社区：全部</option>
         {teams.map((t) => (
           <option key={t.id} value={t.id}>
             {t.name}
@@ -241,7 +246,7 @@ export function RequirementTable({ rows, selectable }: { rows: ListRow[]; select
             )}
             <th className={cn(!selectable && "!pl-5")}>编号</th>
             <th>需求标题</th>
-            <th>团队</th>
+            <th>社区</th>
             <th>产品线</th>
             <th>状态</th>
             <th>优先级</th>
@@ -284,7 +289,7 @@ export function RequirementTable({ rows, selectable }: { rows: ListRow[]; select
                   {row.title}
                 </Link>
               </td>
-              <td className="whitespace-nowrap">{row.teamName}</td>
+              <td className="whitespace-nowrap">{row.communityName}</td>
               <td className="whitespace-nowrap">{row.productLineName ?? "—"}</td>
               <td>
                 <StatusChip status={row.status} />

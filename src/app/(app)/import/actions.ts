@@ -6,7 +6,7 @@ import type { ActionResult } from "@/components/curia/action-form";
 import { IMPORT_FIELDS, type ImportField, type ImportMappingInput } from "@/domain/import";
 import { requireAdmin, requireUser } from "@/lib/auth/session";
 import { ServiceError, userIsAdmin } from "@/server/actor";
-import { createRequestingTeams } from "@/server/admin";
+import { createCommunities } from "@/server/admin";
 import { commitImport, updateMapping, updateRow } from "@/server/import";
 
 function fail(error: unknown): ActionResult {
@@ -45,15 +45,15 @@ export async function saveMappingAction(_: ActionResult, form: FormData): Promis
   }
   if (!used.has("title")) return { ok: false, message: "请为「标题」选择一列" };
   if (aliasValues.length > 0 && !userIsAdmin(user)) {
-    return { ok: false, message: "只有管理员可以保存团队别名" };
+    return { ok: false, message: "只有管理员可以保存社区别名" };
   }
-  let aliasEntries: { teamId: string; alias: string }[] = [];
+  let aliasEntries: { communityId: string; alias: string }[] = [];
   let createdAliases = 0;
   try {
     aliasEntries = aliasValues.map((alias) => {
-      const teamId = mapping.values.team?.[alias];
-      if (!teamId) throw new ServiceError(`请先为团队值「${alias}」选择团队`);
-      return { teamId, alias };
+      const communityId = mapping.values.team?.[alias];
+      if (!communityId) throw new ServiceError(`请先为社区值「${alias}」选择社区`);
+      return { communityId, alias };
     });
     createdAliases = await updateMapping(
       user,
@@ -70,7 +70,7 @@ export async function saveMappingAction(_: ActionResult, form: FormData): Promis
   return {
     ok: true,
     message:
-      createdAliases > 0 ? `已应用字段映射，并记住 ${createdAliases} 个团队别名` : "已应用字段映射",
+      createdAliases > 0 ? `已应用字段映射，并记住 ${createdAliases} 个社区别名` : "已应用字段映射",
   };
 }
 
@@ -82,14 +82,14 @@ export async function createImportTeamsAction(
   const id = String(form.get("id"));
   const names = form.getAll("team").map(String);
   try {
-    const result = await createRequestingTeams(user, names);
+    const result = await createCommunities(user, names);
     revalidatePath(`/import/${id}`);
     revalidatePath("/", "layout");
     return {
       ok: true,
       message: result.created.length
-        ? `已创建 ${result.created.length} 个团队`
-        : "没有新的团队需要创建",
+        ? `已创建 ${result.created.length} 个社区`
+        : "没有新的社区需要创建",
     };
   } catch (error) {
     return fail(error);

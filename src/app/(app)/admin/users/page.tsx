@@ -23,14 +23,14 @@ export default async function UsersPage() {
       <PageBody>
         <PageTitle
           title="用户与角色"
-          description="用户在首次用 AtomGit 登录时创建。RAT 成员可评审与排期，RAT 主持人另会收到申诉通知；管理员管理团队与系统设置。"
+          description="用户在首次用 AtomGit 登录时创建。RAT 成员可评审与排期，RAT 主持人另会收到申诉通知；管理员管理社区与系统设置。"
         />
         <div className="overflow-x-auto rounded-xl border bg-card">
           <table className="w-full min-w-[760px] text-sm">
             <thead>
               <tr className="border-b bg-subtle text-left text-xs text-muted-foreground [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-medium">
                 <th className="!pl-5">用户</th>
-                <th>所属团队</th>
+                <th>所属社区</th>
                 <th>加入时间</th>
                 <th>角色</th>
               </tr>
@@ -47,7 +47,7 @@ export default async function UsersPage() {
                   </td>
                   <td>
                     {u.teams
-                      .map((t) => `${t.teamName}${t.isLiaison ? "（接口人）" : ""}`)
+                      .map((t) => `${t.communityName}${t.isLiaison ? "（接口人）" : ""}`)
                       .join("、") || "—"}
                   </td>
                   <td className="num text-muted-foreground">{formatDate(u.createdAt)}</td>

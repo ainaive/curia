@@ -15,7 +15,27 @@ export async function runMigrations(connectionString: string) {
     await client.query("SET lock_timeout = '60s'");
     await client.query("SELECT pg_advisory_lock($1)", [LOCK_KEY]);
     await client.query("RESET lock_timeout");
+    // 0006 uses this default both for the backfill and for 0005 writers.
+    // PL/pgSQL resolves product_line on first call, after 0005 on a fresh DB.
+    // Reuse an existing 底座 by name, regardless of its original ID.
+    await client.query(`
+      CREATE OR REPLACE FUNCTION public.curia_default_product_line() RETURNS text
+      LANGUAGE plpgsql AS $$
+      DECLARE line_id text;
+      BEGIN
+        SELECT id INTO line_id FROM public.product_line WHERE name = '底座';
+        IF line_id IS NULL THEN
+          INSERT INTO public.product_line (id, name) VALUES (gen_random_uuid()::text, '底座')
+          ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id INTO line_id;
+        END IF;
+        RETURN line_id;
+      END $$`);
     await migrate(drizzle(client), { migrationsFolder: "./drizzle" });
+    // An empty table never evaluates the default. Bootstrap the first line
+    // without recreating it on every deployment after an admin renames it.
+    await client.query(
+      "SELECT public.curia_default_product_line() WHERE NOT EXISTS (SELECT FROM public.product_line)",
+    );
   } finally {
     await client.query("SELECT pg_advisory_unlock($1)", [LOCK_KEY]).catch(() => {});
     client.release();

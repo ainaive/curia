@@ -61,9 +61,18 @@ Vercel also injects `VERCEL_ENV`, `VERCEL_URL` and `VERCEL_PROJECT_PRODUCTION_UR
    follow the in-app admin manual's first-time checklist to set up teams, dev teams, roles and
    releases.
 
-Production starts empty. **Never run `db:seed` against production**: it creates fake accounts
-that can sign in. To show Curia off, use 管理 → 系统设置 → 生成演示数据 instead, and clear it
-afterwards.
+### Production reference data
+
+After migration, use `bun run db:seed:reference` only if you want the spreadsheet's 22
+communities, aliases and the 底座 and 未分类 product lines. Run it from the reviewed release
+with the target database configured. The command prefers `DATABASE_URL_UNPOOLED` over
+`DATABASE_URL`, including values loaded from local environment files. Check the target first.
+It runs in one transaction, keeps existing assignments and reports name or alias collisions
+by rolling back the entire seed. Resolve the named conflict in 社区与接口人 before retrying.
+
+**Never run `db:seed` against production**. It creates fake OAuth accounts with roles,
+sample communities, development teams and releases. For a temporary demo use 管理 → 系统设置
+→ 生成演示数据 and clear it afterwards.
 
 ## AtomGit setup
 
@@ -115,6 +124,10 @@ You can trigger a tick by hand the same way. It responds with
 - Old code keeps serving while the new build runs, so make each migration backwards compatible.
   To rename, add the new column, backfill it, switch the code over, and drop the old column
   later.
+- For 0006 use the repository migration runner. It installs the PostgreSQL default function
+  before applying generated SQL. See [ADR 0025](adr/0025-community-rollout.md) for upgrade
+  and rollback behavior. A scratch database that ran the discarded pre-merge 0006 rename
+  must be recreated from 0005 or earlier before testing this version.
 - Previews never migrate. A preview that needs data needs its own Neon branch and
   `DATABASE_URL`.
 

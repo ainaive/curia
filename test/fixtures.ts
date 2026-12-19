@@ -2,7 +2,7 @@
 // beforeEach so tests never depend on each other's rows.
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { devTeam, release, requestingTeam, teamMember, user } from "@/db/schema";
+import { devTeam, productLine, release, community, communityMember, user } from "@/db/schema";
 import type { Role } from "@/domain/model";
 import type { ServiceUser } from "@/server/actor";
 import type { RequirementInput } from "@/server/schemas";
@@ -22,6 +22,8 @@ async function makeUser(id: string, name: string, roles: Role[] = []) {
 }
 
 export interface World {
+  /** The product line the sample communities belong to. */
+  line: string;
   pay: string;
   fe: string;
   repoTeam: string;
@@ -35,10 +37,17 @@ export interface World {
   outsider: ServiceUser;
 }
 
-/** Two requesting teams, two dev teams, two releases and one user per role. */
+/** One product line, two communities under it, two dev teams, two releases and one user per role. */
 export async function seedWorld(): Promise<World> {
-  const [pay] = await db.insert(requestingTeam).values({ name: "支付中台" }).returning();
-  const [fe] = await db.insert(requestingTeam).values({ name: "前端研发部" }).returning();
+  const [line] = await db.insert(productLine).values({ name: "底座" }).returning();
+  const [pay] = await db
+    .insert(community)
+    .values({ name: "支付中台", productLineId: line.id })
+    .returning();
+  const [fe] = await db
+    .insert(community)
+    .values({ name: "前端研发部", productLineId: line.id })
+    .returning();
   const [repoTeam] = await db
     .insert(devTeam)
     .values({ name: "代码仓组", repoOwner: "atomgit-dev", repoName: "code-repo" })
@@ -61,13 +70,14 @@ export async function seedWorld(): Promise<World> {
   await makeUser("rat", "林晓雯", ["rat"]);
   await makeUser("adm", "管理员", ["admin"]);
   await makeUser("out", "赵一鸣");
-  await db.insert(teamMember).values([
-    { teamId: pay.id, userId: "sub" },
-    { teamId: pay.id, userId: "lia", isLiaison: true },
-    { teamId: fe.id, userId: "out" },
+  await db.insert(communityMember).values([
+    { communityId: pay.id, userId: "sub" },
+    { communityId: pay.id, userId: "lia", isLiaison: true },
+    { communityId: fe.id, userId: "out" },
   ]);
 
   return {
+    line: line.id,
     pay: pay.id,
     fe: fe.id,
     repoTeam: repoTeam.id,
@@ -82,10 +92,10 @@ export async function seedWorld(): Promise<World> {
   };
 }
 
-export function requirementInput(teamId: string, overrides: Partial<RequirementInput> = {}) {
+export function requirementInput(communityId: string, overrides: Partial<RequirementInput> = {}) {
   return {
     title: "MR 支持多人会签审批",
-    teamId,
+    communityId,
     type: "compliance",
     modules: ["mr"],
     expectedDate: "2026-12-05",

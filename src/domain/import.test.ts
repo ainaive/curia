@@ -8,15 +8,19 @@ import {
   unrecognisedValues,
   valueMappingRows,
   validateRows,
-  withoutResolvableTeamMappings,
-  teamValueMatchesAlias,
-  staleTeamMappings,
+  withoutResolvableCommunityMappings,
+  communityValueMatchesAlias,
+  staleCommunityMappings,
   type ImportContext,
   type ImportMappingInput,
   type NamedOption,
 } from "./import";
 
 describe("autoMapColumns", () => {
+  test("a community contact does not supply the requesting community", () => {
+    expect(autoMapColumns(["需求标题", "社区负责人"])).toEqual({ 0: "title", 1: "submitter" });
+  });
+
   test("recognises the design's spreadsheet headers", () => {
     const headers = [
       "需求名称",
@@ -92,6 +96,232 @@ describe("autoMapColumns", () => {
     expect(mapped[0]).toBe("title");
     expect(mapped[1]).not.toBe("title");
   });
+
+  test("an explicit 提交人 column wins over a contact column regardless of order", () => {
+    // The contact column comes first, but the real submitter column is the
+    // one that names the person who raised the requirement.
+    const contactFirst = autoMapColumns(["需求标题", "社区负责人", "提交人", "提出社区"]);
+    expect(contactFirst[1]).toBeUndefined();
+    expect(contactFirst[2]).toBe("submitter");
+  });
+
+  test("a contact column is never read as a community", () => {
+    // 社区负责人 contains 社区; with the submitter taken it must not fall
+    // through to the community field and turn the contact into a community.
+    const mapped = autoMapColumns(["需求标题", "提交人", "社区负责人"]);
+    expect(mapped[1]).toBe("submitter");
+    expect(mapped[2]).toBeUndefined();
+    expect(Object.values(mapped)).not.toContain("team");
+  });
+
+  test("a contact column stands in for the submitter when there is no 提交人", () => {
+    expect(autoMapColumns(["需求标题", "社区联系人", "提出社区"])[1]).toBe("submitter");
+    expect(autoMapColumns(["需求标题", "社区负责人", "提出社区"])[1]).toBe("submitter");
+    expect(autoMapColumns(["社区联系人", "负责人"])).toEqual({ 1: "submitter" });
+  });
+
+  test("contact fallback skips columns claimed by the template", () => {
+    const template = { 社区负责人: "externalRefs", 联系人: "description" } as const;
+    expect(autoMapColumns(["需求标题", "社区负责人", "联系人"], template)).toEqual({
+      0: "title",
+      1: "externalRefs",
+      2: "description",
+    });
+    expect(autoMapColumns(["社区负责人", "社区联系人"], template)).toEqual({
+      0: "externalRefs",
+      1: "submitter",
+    });
+  });
+
+  test("annotated submitters take priority over contacts in either order", () => {
+    for (const contact of ["社区负责人", "负责人", "提出社区联系人", "部门负责人", "团队联系人"]) {
+      expect(autoMapColumns([contact, "提交人（姓名）"])).toEqual({ 1: "submitter" });
+      expect(autoMapColumns(["提交人（姓名）", contact])).toEqual({ 0: "submitter" });
+    }
+    expect(autoMapColumns(["部门负责人", "提交人（姓名/部门）"])).toEqual({ 1: "submitter" });
+    expect(autoMapColumns(["所属部门联系人电话"])).toEqual({});
+  });
+
+  test("person details and developer contacts never name the submitter", () => {
+    // A department is not a person, so it is never the submitter.
+    expect(autoMapColumns(["需求标题", "提交人部门", "提出社区"])).toEqual({
+      0: "title",
+      2: "team",
+    });
+    // Contact details about the submitter do not outrank a responsible person.
+    expect(autoMapColumns(["需求标题", "负责人", "提交人邮箱", "提出社区"])).toEqual({
+      0: "title",
+      1: "submitter",
+      3: "team",
+    });
+    // A developer's contact is not the requester; the community contact is.
+    expect(autoMapColumns(["需求标题", "开发团队联系人", "社区负责人", "提出社区"])).toEqual({
+      0: "title",
+      2: "submitter",
+      3: "team",
+    });
+  });
+
+  test("every previously supported submitter header still names the submitter", () => {
+    // Checked with a community contact also present, so a lost alias would
+    // show up as the contact being chosen instead. The title column is there
+    // because a real sheet always has one.
+    for (const header of [
+      "Submitter",
+      "需求提交人",
+      "提交人（AtomGit 用户名）",
+      "提交人",
+      "提出人",
+    ]) {
+      expect(autoMapColumns(["需求标题", header, "社区负责人"])).toEqual({
+        0: "title",
+        1: "submitter",
+      });
+      expect(autoMapColumns(["需求标题", "社区负责人", header])).toEqual({
+        0: "title",
+        2: "submitter",
+      });
+    }
+  });
+
+  test("a legacy department or team column is the community, not the submitter", () => {
+    // Older sheets record the community as the submitter's department or
+    // team. Alone, that column is the community; rows must not silently fall
+    // back to the community chosen on upload.
+    for (const header of ["提交人部门", "提交人团队"]) {
+      expect(autoMapColumns(["需求标题", header])).toEqual({ 0: "title", 1: "team" });
+    }
+  });
+
+  test("an explicit community column beats a legacy department in either order", () => {
+    // 提交人部门 is only a fallback for the community. When the sheet also
+    // names the community explicitly, that column decides regardless of
+    // which of the two comes first.
+    expect(autoMapColumns(["需求标题", "提交人部门", "提出社区", "提交人"])).toEqual({
+      0: "title",
+      2: "team",
+      3: "submitter",
+    });
+    expect(autoMapColumns(["需求标题", "提出社区", "提交人部门", "提交人"])).toEqual({
+      0: "title",
+      1: "team",
+      3: "submitter",
+    });
+  });
+
+  test("contact details never become the submitter, whatever rank they resemble", () => {
+    // 邮箱 and 电话 columns describe how to reach a person, not who raised
+    // the requirement, so they are excluded from every submitter rank.
+    expect(autoMapColumns(["需求标题", "负责人邮箱", "社区联系人"])).toEqual({
+      0: "title",
+      2: "submitter",
+    });
+    expect(autoMapColumns(["需求标题", "社区负责人电话", "社区联系人"])).toEqual({
+      0: "title",
+      2: "submitter",
+    });
+    expect(autoMapColumns(["需求标题", "需求提交人邮箱", "负责人"])).toEqual({
+      0: "title",
+      2: "submitter",
+    });
+  });
+
+  test("an explicit community beats every legacy community header in either order", () => {
+    // 所属部门, 申请团队 and the like are fallbacks for the community. When
+    // the sheet names the community explicitly, that column decides no matter
+    // which of the two comes first; the result must never depend on order.
+    for (const legacy of ["所属部门", "申请团队", "申请部门", "团队（必填）", "提交人部门"]) {
+      expect(autoMapColumns(["需求标题", legacy, "提出社区"])).toEqual({
+        0: "title",
+        2: "team",
+      });
+      expect(autoMapColumns(["需求标题", "提出社区", legacy])).toEqual({
+        0: "title",
+        1: "team",
+      });
+    }
+  });
+
+  test("submitter metadata never outranks a real person", () => {
+    // A department or email address describes the submitter; it is not them.
+    for (const metadata of ["提交人所属部门", "需求提交人部门", "Submitter Email"]) {
+      expect(autoMapColumns(["需求标题", metadata, "负责人"])).toEqual({
+        0: "title",
+        2: "submitter",
+      });
+    }
+  });
+
+  test("a bare community alias matches a whole header only, in every rank", () => {
+    // 社区优先级 is a priority and 社区期望上线时间 a date; neither is the
+    // community. A real community column elsewhere in the sheet still wins.
+    expect(autoMapColumns(["需求标题", "所属部门", "紧急程度", "社区优先级"])).toEqual({
+      0: "title",
+      1: "team",
+      2: "urgency",
+    });
+    // 社区优先级 itself is a priority, so it is the urgency column.
+    expect(autoMapColumns(["需求标题", "社区优先级"])).toEqual({ 0: "title", 1: "urgency" });
+  });
+
+  test("an AtomGit account column is the submitter, not metadata", () => {
+    // 提交人（AtomGit 账号） holds the submitter's login, so it names the
+    // person and outranks a responsible person listed separately.
+    for (const header of [
+      "提交人（AtomGit 账号）",
+      "提交人（AtomGit 用户名）",
+      "提交人（AtomGit 账户）",
+    ]) {
+      expect(autoMapColumns(["需求标题", header, "负责人"])).toEqual({
+        0: "title",
+        1: "submitter",
+      });
+    }
+  });
+
+  test("a contact-detail header is never the community", () => {
+    // 提出社区电话 holds a phone number for the community, not its name.
+    // It must not take the community slot ahead of a real community column.
+    expect(autoMapColumns(["需求标题", "提交人部门", "提出社区电话"])).toEqual({
+      0: "title",
+      1: "team",
+    });
+    expect(autoMapColumns(["需求标题", "提出社区电话"])).toEqual({ 0: "title" });
+  });
+
+  test("annotated submitter metadata is not the submitter", () => {
+    // 提交人部门（全称） normalises to 提交人部门全称, which no longer ends
+    // in 部门, so a suffix check misses it. It still describes the submitter.
+    expect(autoMapColumns(["需求标题", "提交人部门（全称）", "负责人"])).toEqual({
+      0: "title",
+      2: "submitter",
+    });
+  });
+
+  test("submitter-prefixed metadata is not the community by substring", () => {
+    // 提交人所属团队 contains 所属团队, a community alias, but it describes
+    // the submitter. The whole 所属部门 header is the community. The prefix
+    // is every spelling of the submitter, including 需求提交人.
+    for (const header of ["提交人所属团队", "需求提交人所属团队", "需求提出人所属团队"]) {
+      expect(autoMapColumns(["需求标题", "所属部门", header])).toEqual({
+        0: "title",
+        1: "team",
+      });
+    }
+  });
+
+  test("legacy community headers still match alongside contacts and other community fields", () => {
+    for (const header of ["所属部门", "申请团队", "团队（必填）"]) {
+      expect(
+        autoMapColumns(["社区期望上线时间", "开发团队", "所属部门联系人", header, "提交人"]),
+      ).toEqual({
+        0: "expectedDate",
+        3: "team",
+        4: "submitter",
+      });
+    }
+    expect(autoMapColumns(["开发团队", "团队优先级"])).toEqual({ 1: "urgency" });
+  });
 });
 
 describe("parseDate", () => {
@@ -128,13 +358,12 @@ describe("values", () => {
 });
 
 const ctx: ImportContext = {
-  defaultTeamId: "t-pay",
+  defaultCommunityId: "t-pay",
   teams: [
     { id: "t-pay", name: "支付中台" },
     { id: "t-fe", name: "前端研发部" },
   ],
-  productLines: [],
-  allowedTeamIds: new Set(["t-pay"]),
+  allowedCommunityIds: new Set(["t-pay"]),
   users: [{ id: "u-wl", name: "王磊", login: "wanglei" }],
   existing: [{ id: "r-401", code: "CUR-0401", title: "MR 支持多人会签审批", description: "" }],
 };
@@ -170,7 +399,7 @@ describe("validateRows", () => {
 
     expect(by(2).outcome).toBe("ok");
     expect(by(2).values).toMatchObject({
-      teamId: "t-pay",
+      communityId: "t-pay",
       expectedDate: "2027-02-28",
       impact: "multi_team",
       urgency: "high",
@@ -248,7 +477,7 @@ describe("validateRows", () => {
       mapping,
       ctx,
     );
-    expect(v[0].errors.map((e) => e.message)).toContain("你无权为该团队导入需求");
+    expect(v[0].errors.map((e) => e.message)).toContain("你无权为该社区导入需求");
   });
 
   test("title fallback, optional date, source status and external refs", () => {
@@ -371,7 +600,7 @@ describe("validateRows", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams,
-      allowedTeamIds: new Set(teams.map((t) => t.id)),
+      allowedCommunityIds: new Set(teams.map((t) => t.id)),
     };
     const v = validateRows(
       [
@@ -381,7 +610,7 @@ describe("validateRows", () => {
       { columns: { 0: "title", 1: "team" }, values: {} },
       teamCtx,
     );
-    expect(v.map((row) => row.values.teamId)).toEqual(["t-plus", "t-sharp"]);
+    expect(v.map((row) => row.values.communityId)).toEqual(["t-plus", "t-sharp"]);
   });
 
   test("ambiguous punctuation-folded teams need a value mapping", () => {
@@ -392,7 +621,7 @@ describe("validateRows", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams,
-      allowedTeamIds: new Set(teams.map((t) => t.id)),
+      allowedCommunityIds: new Set(teams.map((t) => t.id)),
     };
     const rows = [{ rowNumber: 2, cells: ["一个新需求", "Open-Harmony"] }];
     const mapping: ImportMappingInput = { columns: { 0: "title", 1: "team" }, values: {} };
@@ -404,14 +633,14 @@ describe("validateRows", () => {
       { ...mapping, values: { team: { "Open-Harmony": "t-space" } } },
       teamCtx,
     );
-    expect(mapped[0].values.teamId).toBe("t-space");
+    expect(mapped[0].values.communityId).toBe("t-space");
   });
 
   test("team aliases resolve to the same canonical team", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams: [{ id: "t-jiuwen", name: "openJiuwen", aliases: ["openjiuwen社区"] }],
-      allowedTeamIds: new Set(["t-jiuwen"]),
+      allowedCommunityIds: new Set(["t-jiuwen"]),
     };
     const v = validateRows(
       [
@@ -422,28 +651,28 @@ describe("validateRows", () => {
       { columns: { 0: "title", 1: "team" }, values: {} },
       teamCtx,
     );
-    expect(v.map((row) => row.values.teamId)).toEqual(["t-jiuwen", "t-jiuwen", "t-jiuwen"]);
+    expect(v.map((row) => row.values.communityId)).toEqual(["t-jiuwen", "t-jiuwen", "t-jiuwen"]);
   });
 
   test("name and alias spellings for the same team do not create ambiguity", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams: [{ id: "t-jiuwen", name: "OpenJiuwen", aliases: ["Open-Jiuwen"] }],
-      allowedTeamIds: new Set(["t-jiuwen"]),
+      allowedCommunityIds: new Set(["t-jiuwen"]),
     };
     const [row] = validateRows(
       [{ rowNumber: 2, cells: ["一个团队别名需求", "Open Jiuwen"] }],
       { columns: { 0: "title", 1: "team" }, values: {} },
       teamCtx,
     );
-    expect(row.values.teamId).toBe("t-jiuwen");
+    expect(row.values.communityId).toBe("t-jiuwen");
   });
 
   test("punctuation-only aliases match exactly but never fold to other values", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams: [{ id: "t-dash", name: "Dash", aliases: ["-"] }],
-      allowedTeamIds: new Set(["t-dash"]),
+      allowedCommunityIds: new Set(["t-dash"]),
     };
     const rows = validateRows(
       [
@@ -453,31 +682,8 @@ describe("validateRows", () => {
       { columns: { 0: "title", 1: "team" }, values: {} },
       teamCtx,
     );
-    expect(rows[0].values.teamId).toBeNull();
-    expect(rows[1].values.teamId).toBe("t-dash");
-  });
-
-  test("product line values map and unknown values need a mapping", () => {
-    const productLineCtx: ImportContext = {
-      ...ctx,
-      productLines: [{ id: "pl-calc", name: "计算产品线" }],
-    };
-    const mapping: ImportMappingInput = {
-      columns: { 0: "title", 1: "team", 2: "productLine" },
-      values: {},
-    };
-    const known = validateRows(
-      [{ rowNumber: 2, cells: ["一个产品线需求", "支付中台", "计算产品线"] }],
-      mapping,
-      productLineCtx,
-    )[0];
-    expect(known.values.productLineId).toBe("pl-calc");
-    const unknownRows = [{ rowNumber: 3, cells: ["另一个产品线需求", "支付中台", "不存在产品线"] }];
-    const unknown = validateRows(unknownRows, mapping, productLineCtx)[0];
-    expect(unknown.errors.map((e) => e.field)).toContain("productLine");
-    expect(unrecognisedValues(unknownRows, mapping, productLineCtx)).toEqual({
-      productLine: ["不存在产品线"],
-    });
+    expect(rows[0].values.communityId).toBeNull();
+    expect(rows[1].values.communityId).toBe("t-dash");
   });
 
   test("a collapsed pair stays unresolved when only one of them was created", () => {
@@ -485,7 +691,7 @@ describe("validateRows", () => {
     const teamCtx: ImportContext = {
       ...ctx,
       teams,
-      allowedTeamIds: new Set(["t-plus"]),
+      allowedCommunityIds: new Set(["t-plus"]),
     };
     const rows = [
       { rowNumber: 2, cells: ["一个新需求", "C++"] },
@@ -493,8 +699,8 @@ describe("validateRows", () => {
     ];
     const mapping: ImportMappingInput = { columns: { 0: "title", 1: "team" }, values: {} };
     const v = validateRows(rows, mapping, teamCtx);
-    expect(v[0].values.teamId).toBe("t-plus");
-    expect(v[1].values.teamId).toBeNull();
+    expect(v[0].values.communityId).toBe("t-plus");
+    expect(v[1].values.communityId).toBeNull();
     expect(v[1].errors[0].message).toContain("无法唯一匹配");
     expect(unrecognisedValues(rows, mapping, teamCtx)).toEqual({ team: ["C#"] });
     const mapped = validateRows(
@@ -502,7 +708,7 @@ describe("validateRows", () => {
       { ...mapping, values: { team: { "C#": "t-plus" } } },
       teamCtx,
     );
-    expect(mapped[1].values.teamId).toBe("t-plus");
+    expect(mapped[1].values.communityId).toBe("t-plus");
   });
 });
 
@@ -516,11 +722,12 @@ describe("unrecognisedValues", () => {
   });
 });
 
-describe("withoutResolvableTeamMappings", () => {
+describe("withoutResolvableCommunityMappings", () => {
   test("drops a restated mapping: the value resolves to the team it names", () => {
     const teams = [{ id: "t-old", name: "Other", aliases: ["Old-Team"] }];
     expect(
-      withoutResolvableTeamMappings({ team: { "Old Team": "t-old" } }, teams, ["Old Team"]).team,
+      withoutResolvableCommunityMappings({ team: { "Old Team": "t-old" } }, teams, ["Old Team"])
+        .team,
     ).toEqual({});
   });
 
@@ -530,7 +737,7 @@ describe("withoutResolvableTeamMappings", () => {
     // worksheet that made it ambiguous is gone. The choice still stands.
     const teams = [{ id: "t-a", name: "A_B" }];
     const values = { team: { "A B": "t-c" } };
-    expect(withoutResolvableTeamMappings(values, teams, ["A B"]).team).toEqual(values.team);
+    expect(withoutResolvableCommunityMappings(values, teams, ["A B"]).team).toEqual(values.team);
   });
 
   test("keeps manual choices for genuinely ambiguous source names", () => {
@@ -539,21 +746,23 @@ describe("withoutResolvableTeamMappings", () => {
       { id: "t-b", name: "Beta" },
     ];
     const values = { team: { "C++": "t-a", "C#": "t-b" } };
-    expect(withoutResolvableTeamMappings(values, teams, ["C++", "C#"]).team).toEqual(values.team);
+    expect(withoutResolvableCommunityMappings(values, teams, ["C++", "C#"]).team).toEqual(
+      values.team,
+    );
   });
 });
 
-describe("teamValueMatchesAlias", () => {
+describe("communityValueMatchesAlias", () => {
   test("matches exact and folded spellings, but never punctuation-only folds", () => {
-    expect(teamValueMatchesAlias("Old Team", "Old-Team")).toBe(true);
-    expect(teamValueMatchesAlias("old team", "OLD-TEAM")).toBe(true);
-    expect(teamValueMatchesAlias("C#", "无关别名")).toBe(false);
-    expect(teamValueMatchesAlias("/", "-")).toBe(false);
-    expect(teamValueMatchesAlias("-", "-")).toBe(true);
+    expect(communityValueMatchesAlias("Old Team", "Old-Team")).toBe(true);
+    expect(communityValueMatchesAlias("old team", "OLD-TEAM")).toBe(true);
+    expect(communityValueMatchesAlias("C#", "无关别名")).toBe(false);
+    expect(communityValueMatchesAlias("/", "-")).toBe(false);
+    expect(communityValueMatchesAlias("-", "-")).toBe(true);
   });
 });
 
-describe("staleTeamMappings", () => {
+describe("staleCommunityMappings", () => {
   const ab = { id: "t-a", name: "A_B" };
   const b = (aliases: string[]) => ({ id: "t-b", name: "B", aliases });
   const stale = (
@@ -561,7 +770,7 @@ describe("staleTeamMappings", () => {
     teamsWithoutChanged: NamedOption[],
     teamsAfter: NamedOption[],
     changed: string[],
-  ) => staleTeamMappings(stored, teamsWithoutChanged, teamsAfter, changed);
+  ) => staleCommunityMappings(stored, teamsWithoutChanged, teamsAfter, changed);
 
   test("flags a value the new alias now routes to another team", () => {
     expect(stale({ "Old Team": "t-stale" }, [b([])], [b(["Old-Team"])], ["Old-Team"])).toEqual([
