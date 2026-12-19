@@ -171,7 +171,10 @@ function communityColumn(headers: string[], unmapped: (index: number) => boolean
   // A header about the submitter (提交人所属团队) is not the community even
   // though it contains a community alias. Only exact legacy headers such as
   // 提交人部门 and 提交人团队 name the community, and those are matched above.
-  const SUBMITTER_PREFIXED = /^(?:提交人|提出人)/;
+  // Derived from the explicit submitter aliases so the two rules cannot
+  // drift: 需求提交人所属团队 is about the submitter even though it starts
+  // with 需求, and must not be read as a community through 所属团队.
+  const SUBMITTER_PREFIXED = new RegExp(`(?:${SUBMITTER_RANKS[0].aliases.map(key).join("|")})`);
   for (const { aliases, exactOnly } of COMMUNITY_RANKS) {
     for (const exact of exactOnly ? [true] : [true, false]) {
       const index = headers.findIndex(
@@ -179,7 +182,7 @@ function communityColumn(headers: string[], unmapped: (index: number) => boolean
           unmapped(i) &&
           !CONTACT_DETAIL.test(h) &&
           !PERSON_HEADER.test(h) &&
-          !(exact === false && SUBMITTER_PREFIXED.test(h)) &&
+          !(exact === false && SUBMITTER_PREFIXED.test(h) && SUBMITTER_METADATA(h)) &&
           aliases.some((alias) => matches(alias, h, exact)),
       );
       if (index !== -1) return index;

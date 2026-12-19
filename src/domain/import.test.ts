@@ -300,11 +300,14 @@ describe("autoMapColumns", () => {
 
   test("submitter-prefixed metadata is not the community by substring", () => {
     // 提交人所属团队 contains 所属团队, a community alias, but it describes
-    // the submitter. The whole 所属部门 header is the community.
-    expect(autoMapColumns(["需求标题", "所属部门", "提交人所属团队"])).toEqual({
-      0: "title",
-      1: "team",
-    });
+    // the submitter. The whole 所属部门 header is the community. The prefix
+    // is every spelling of the submitter, including 需求提交人.
+    for (const header of ["提交人所属团队", "需求提交人所属团队", "需求提出人所属团队"]) {
+      expect(autoMapColumns(["需求标题", "所属部门", header])).toEqual({
+        0: "title",
+        1: "team",
+      });
+    }
   });
 
   test("legacy community headers still match alongside contacts and other community fields", () => {
