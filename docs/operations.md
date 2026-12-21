@@ -66,7 +66,16 @@ Vercel also injects `VERCEL_ENV`, `VERCEL_URL` and `VERCEL_PROJECT_PRODUCTION_UR
 After migration, use `bun run db:seed:reference` only if you want the spreadsheet's 22
 communities, aliases and the 底座 and 未分类 product lines. Run it from the reviewed release
 with the target database configured. The command prefers `DATABASE_URL_UNPOOLED` over
-`DATABASE_URL`, including values loaded from local environment files. Check the target first.
+`DATABASE_URL`, including values loaded from local environment files. The script refuses to run
+unless `CURIA_SEED_CONFIRM` names the database in that connection string, so a variable that
+points at the wrong database cannot seed it by accident:
+
+```bash
+CURIA_SEED_CONFIRM=<database name> bun run db:seed:reference
+```
+
+The refusal message names the database it was pointed at, so the value to confirm can be
+copied from it. Nothing is written when the check fails.
 It runs in one transaction, keeps existing assignments and reports name or alias collisions
 by rolling back the entire seed. Resolve the named conflict in 社区与接口人 before retrying.
 
