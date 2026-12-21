@@ -18,7 +18,14 @@ import {
 
 test.describe.configure({ mode: "serial" });
 
-const TITLE = "MR 支持多人会签审批";
+// Withdrawn requirements stay searchable, so a fixed title would match the
+// previous run's row when the suite is repeated (playwright --repeat-each).
+// Unlike the import specs, this title is matched exactly and never goes
+// through duplicate detection, so the stem can stay readable. This removes
+// the title clash only; the suite still cannot be repeated end to end,
+// because a release is released by a later test and cannot be scheduled
+// into again.
+const TITLE = `MR 支持多人会签审批 ${randomUUID().slice(0, 8)}`;
 let url = "";
 
 test.beforeAll(async () => {
@@ -88,9 +95,19 @@ test("liaison confirms, RAT accepts with a reason", async ({ browser }) => {
   await dialog.getByText("接受", { exact: true }).click();
   await dialog.getByRole("button", { name: "确定" }).click();
   await expect(rat.getByText("待评审池为空。")).toBeVisible();
+  // The pool empties as soon as the decision is recorded, but the requirement
+  // page may still render its previous state. Wait for it here, so the next
+  // test does not open a stale page and miss the 排期 action.
+  await rat.goto(url);
+  await expect(rat.getByText("已接受").first()).toBeVisible();
 });
 
 test("RAT schedules across two dev teams and AtomGit issues are created", async ({ browser }) => {
+  // The fake AtomGit is reset once per worker, not per repeat, so a repeated
+  // run starts with the previous run's issues. Count what this run adds.
+  const childIssues = async () =>
+    (await fakeState()).issues.filter((i) => i.repo !== "atomgit-dev/platform").length;
+  const before = await childIssues();
   const rat = await signIn(browser, "linxiaowen");
   await rat.goto(url);
   await rat.getByRole("button", { name: "排期", exact: true }).click();
@@ -103,12 +120,7 @@ test("RAT schedules across two dev teams and AtomGit issues are created", async 
   await d.getByRole("button", { name: "确定" }).click();
   await expect(rat.getByText("排期晚于期望")).toBeVisible();
 
-  await expect
-    .poll(
-      async () =>
-        (await fakeState()).issues.filter((i) => i.repo !== "atomgit-dev/platform").length,
-    )
-    .toBe(2);
+  await expect.poll(childIssues).toBe(before + 2);
   await rat.reload();
   await expect(rat.getByText("开发中")).toHaveCount(2);
   await expect(rat.getByText("atomgit-dev/platform #1")).toBeVisible();
