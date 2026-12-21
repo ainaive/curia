@@ -67,9 +67,34 @@ export async function seedReferenceData(db: Db, extra: SeedCommunity[] = []) {
   });
 }
 
+/**
+ * The database name a connection string points at: the path between the host
+ * and any query string, e.g. "curia" in postgres://u@h:5432/curia?sslmode=require.
+ */
+export function databaseName(connectionString: string): string {
+  return new URL(connectionString).pathname.replace(/^\//, "");
+}
+
+/**
+ * Guards the production seed. It writes reference data to whatever database
+ * the connection string names, so it must not run because a variable points
+ * at the wrong database. CURIA_SEED_CONFIRM has to name that database
+ * explicitly: a value to copy rather than a bare "yes" makes the operator
+ * look at which database they are about to write to.
+ */
+export function assertSeedConfirmed(connectionString: string): void {
+  const name = databaseName(connectionString);
+  if (process.env.CURIA_SEED_CONFIRM !== name) {
+    throw new Error(
+      `Refusing to seed "${name}": set CURIA_SEED_CONFIRM=${name} to confirm this is the intended database`,
+    );
+  }
+}
+
 if (import.meta.main) {
   const connectionString = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
   if (!connectionString) throw new Error("Set DATABASE_URL_UNPOOLED or DATABASE_URL");
+  assertSeedConfirmed(connectionString);
   const pool = new Pool({ connectionString, max: 1 });
   try {
     await seedReferenceData(drizzle(pool, { schema }));
