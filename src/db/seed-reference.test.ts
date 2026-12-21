@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { resetData } from "../../test/fixtures";
 import { communityExactKey } from "@/domain/import";
@@ -14,7 +14,7 @@ import {
   release,
   user,
 } from "./schema";
-import { seedReferenceData } from "./seed-reference";
+import { assertSeedConfirmed, databaseName, seedReferenceData } from "./seed-reference";
 
 beforeEach(resetData);
 
@@ -88,4 +88,47 @@ test("a seeded alias clears stored mappings its spelling made stale", async () =
     .from(mappingTemplate)
     .where(eq(mappingTemplate.communityId, myTeam.id));
   expect(template.values.team?.["欧拉"]).toBeUndefined();
+});
+
+describe("production seed guard", () => {
+  const saved = process.env.CURIA_SEED_CONFIRM;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.CURIA_SEED_CONFIRM;
+    else process.env.CURIA_SEED_CONFIRM = saved;
+  });
+
+  test("reads the database name from a connection string", () => {
+    expect(databaseName("postgresql://u@h:5432/curia")).toBe("curia");
+    expect(databaseName("postgresql://u@h/curia?sslmode=require")).toBe("curia");
+    expect(databaseName("postgresql://u@h:5432/curia_e2e")).toBe("curia_e2e");
+  });
+
+  test("refuses to run without an explicit confirmation", () => {
+    delete process.env.CURIA_SEED_CONFIRM;
+    expect(() => assertSeedConfirmed("postgresql://u@h:5432/curia")).toThrow("Refusing to seed");
+  });
+
+  test("refuses when the confirmation names a different database", () => {
+    // The operator confirmed the local database but the string points at
+    // production: this is the mistake the guard exists to catch.
+    process.env.CURIA_SEED_CONFIRM = "curia_test";
+    expect(() => assertSeedConfirmed("postgresql://u@h:5432/curia")).toThrow(
+      'Refusing to seed "curia"',
+    );
+  });
+
+  test("names the database to confirm in the error, so it can be copied", () => {
+    delete process.env.CURIA_SEED_CONFIRM;
+    try {
+      assertSeedConfirmed("postgresql://u@h/curia");
+      throw new Error("should have thrown");
+    } catch (error) {
+      expect((error as Error).message).toContain("CURIA_SEED_CONFIRM=curia");
+    }
+  });
+
+  test("proceeds when the confirmation matches the database", () => {
+    process.env.CURIA_SEED_CONFIRM = "curia";
+    expect(() => assertSeedConfirmed("postgresql://u@h:5432/curia")).not.toThrow();
+  });
 });
